@@ -41,6 +41,9 @@ const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// How many batches are read into the memory at the same time if they are large. The others are sent again later.
 const MAX_LARGE_BATCHES: usize = 4;
 
+/// How many small batches may be received or wait for processing at once.
+const MAX_SMALL_BATCHES: usize = 16;
+
 /// How many batches are parsed and stored at the same time. The others wait.
 const MAX_BATCHES: usize = 2;
 
@@ -53,6 +56,7 @@ pub struct App {
     database: Arc<Mutex<Database>>,
     readers: Arc<Semaphore>,
     large_batches: Arc<Semaphore>,
+    small_batches: Arc<Semaphore>,
     batches: Arc<Semaphore>,
     /// Held while an icon is fetched.
     icons: Arc<tokio::sync::Mutex<()>>,
@@ -68,6 +72,7 @@ impl App {
             database: Arc::new(Mutex::new(database)),
             readers: Arc::new(Semaphore::new(MAX_READERS)),
             large_batches: Arc::new(Semaphore::new(MAX_LARGE_BATCHES)),
+            small_batches: Arc::new(Semaphore::new(MAX_SMALL_BATCHES)),
             batches: Arc::new(Semaphore::new(MAX_BATCHES)),
             icons: Arc::default(),
             backups: Arc::default(),
@@ -168,6 +173,41 @@ mod tests {
     use std::{sync::mpsc, time::Duration};
 
     use super::*;
+
+    #[tokio::test]
+    async fn small_batches_are_rejected_when_capacity_is_full() {
+        use axum::{
+            body::Body,
+            http::{Request, StatusCode, header},
+        };
+        use tower::ServiceExt;
+
+        let path = std::env::temp_dir().join(format!("plainstats-batches-{}.db", std::process::id()));
+        let app = App::new(Config {
+            address: String::new(),
+            database: path.to_str().unwrap().into(),
+            user: "me".into(),
+            password: "secret".into(),
+        })
+        .unwrap();
+        let permits = app.small_batches.acquire_many(MAX_SMALL_BATCHES as u32).await.unwrap();
+        let request = || {
+            Request::post("/v3/com.example/")
+                .header(header::CONTENT_LENGTH, "2")
+                .body(Body::from("[]"))
+                .unwrap()
+        };
+        let response = router(app.clone()).oneshot(request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()[header::RETRY_AFTER], "5");
+        drop(permits);
+        let response = router(app.clone()).oneshot(request()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        drop(app);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
 
     #[tokio::test]
     async fn slow_page_blocks_nobody() {

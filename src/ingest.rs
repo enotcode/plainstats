@@ -22,13 +22,14 @@ pub async fn events(State(app): State<App>, Path(namespace): Path<String>, reque
     if !event::is_valid_namespace(&namespace) {
         return (StatusCode::NOT_FOUND, format!("invalid namespace '{namespace}'")).into_response();
     }
-    let _place = if is_large(request.headers()) {
-        match app.large_batches.try_acquire() {
-            Ok(place) => Some(place),
-            Err(_) => return try_again(),
-        }
+    let places = if is_large(request.headers()) {
+        &app.large_batches
     } else {
-        None
+        &app.small_batches
+    };
+    let _place = match places.try_acquire() {
+        Ok(place) => place,
+        Err(_) => return try_again(),
     };
     let body = match timeout(RECEIVE_TIMEOUT, Bytes::from_request(request, &())).await {
         Ok(Ok(body)) => body,
