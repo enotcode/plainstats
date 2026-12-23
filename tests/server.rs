@@ -241,6 +241,29 @@ async fn dashboard_needs_a_login() {
 }
 
 #[tokio::test]
+async fn assets_get_a_new_address_with_every_version() {
+    let server = server();
+    let get = async |path: &str| {
+        let request = Request::get(path).body(Body::empty()).unwrap();
+        let response = server.clone().oneshot(request).await.unwrap();
+        let caching = response.headers().get(header::CACHE_CONTROL);
+        let caching = caching.map_or(String::new(), |value| value.to_str().unwrap().to_owned());
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        (caching, String::from_utf8(body.to_vec()).unwrap())
+    };
+    let (caching, page) = get("/login").await;
+    assert_eq!(caching, "no-store, no-transform");
+    let addresses: Vec<_> = page.split('"').filter(|text| text.starts_with("/assets/")).collect();
+    assert_eq!(addresses.len(), 3);
+    for address in addresses {
+        assert!(address.contains("?v="), "{address}");
+        assert!(get(address).await.0.contains("immutable"), "{address}");
+    }
+    assert_eq!(get("/assets/app.css").await.0, "no-cache");
+    assert_eq!(get("/assets/app.css?v=older").await.0, "no-cache");
+}
+
+#[tokio::test]
 async fn logging_in_and_out() {
     let server = server();
     for form in ["user=me&password=wrong", "user=other&password=secret"] {

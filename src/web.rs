@@ -225,76 +225,6 @@ pub async fn rows(State(app): State<App>, Query(parameters): Query<Parameters>) 
     }))
 }
 
-pub async fn css() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/css; charset=utf-8")],
-        include_str!("../assets/app.css"),
-    )
-}
-
-pub async fn htmx() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../assets/htmx.min.js"),
-    )
-}
-
-pub async fn uplot() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../assets/uplot.min.js"),
-    )
-}
-
-pub async fn apps_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../assets/apps.js"),
-    )
-}
-
-pub async fn event_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../assets/event.js"),
-    )
-}
-
-pub async fn events_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../assets/events.js"),
-    )
-}
-
-pub async fn filters_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../assets/filters.js"),
-    )
-}
-
-pub async fn theme_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../assets/theme.js"),
-    )
-}
-
-pub async fn overview_js() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
-        include_str!("../assets/overview.js"),
-    )
-}
-
-pub async fn favicon() -> impl IntoResponse {
-    (
-        [(header::CONTENT_TYPE, "image/svg+xml")],
-        include_str!("../assets/favicon.svg"),
-    )
-}
-
 /// The name of the app with this ID, or of the choice of all apps.
 pub fn app_name<'a>(apps: &'a [RegisteredApp], id: &'a str) -> &'a str {
     if id.is_empty() {
@@ -323,7 +253,8 @@ pub fn app_with_keys(apps: &[RegisteredApp], id: &str) -> String {
 
 pub fn respond<T: Template>(page: Result<T, String>) -> Response {
     match page.and_then(|page| page.render().map_err(|error| error.to_string())) {
-        Ok(html) => ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response(),
+        // Proxies must not add scripts either, as Cloudflare does for its own analytics.
+        Ok(html) => ([(header::CACHE_CONTROL, "no-store, no-transform")], Html(html)).into_response(),
         Err(error) => {
             eprintln!("Showing the page failed: {error}");
             (

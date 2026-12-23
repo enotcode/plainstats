@@ -5,9 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="light dark">
   <title>{% block title %}{% endblock %} · Plainstats</title>
-  <link rel="icon" href="/assets/favicon.svg">
-  <link rel="stylesheet" href="/assets/app.css">
-  <script src="/assets/theme.js"></script>
+  <link rel="icon" href="{{ crate::assets::url("favicon.svg") }}">
+  <link rel="stylesheet" href="{{ crate::assets::url("app.css") }}">
+  <script src="{{ crate::assets::url("theme.js") }}"></script>
   {% block head %}{% endblock %}
 </head>
 <body class="bg-page text-ink">

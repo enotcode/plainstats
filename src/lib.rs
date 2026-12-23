@@ -1,6 +1,7 @@
 //! Lightweight self-hosted analytics that accepts events from TelemetryDeck SDKs.
 
 pub mod apps;
+pub mod assets;
 pub mod config;
 pub mod db;
 pub mod event;
@@ -117,16 +118,7 @@ pub fn router(app: App) -> Router {
         .route("/login", get(login::show).post(login::log_in))
         .route("/logout", post(login::log_out))
         // The login needs them too, and they are not secret.
-        .route("/assets/app.css", get(web::css))
-        .route("/assets/htmx.js", get(web::htmx))
-        .route("/assets/uplot.js", get(web::uplot))
-        .route("/assets/apps.js", get(web::apps_js))
-        .route("/assets/event.js", get(web::event_js))
-        .route("/assets/events.js", get(web::events_js))
-        .route("/assets/filters.js", get(web::filters_js))
-        .route("/assets/overview.js", get(web::overview_js))
-        .route("/assets/theme.js", get(web::theme_js))
-        .route("/assets/favicon.svg", get(web::favicon))
+        .route("/assets/{name}", get(assets::asset))
         .layer(middleware::from_fn(web::guard));
 
     ingest.merge(dashboard).with_state(app)

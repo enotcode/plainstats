@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 {% import "empty.html" as empty %}
 {% block title %}Events{% endblock %}
-{% block head %}<script src="/assets/filters.js" defer></script>
-  <script src="/assets/events.js" defer></script>{% endblock %}
+{% block head %}<script src="{{ crate::assets::url("filters.js") }}" defer></script>
+  <script src="{{ crate::assets::url("events.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Overview</a>
           <a class="nav" href="/events" aria-current="page">Events</a>
           <a class="nav" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}">Live</a>

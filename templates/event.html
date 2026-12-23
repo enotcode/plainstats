@@ -2,11 +2,11 @@
 {% import "empty.html" as empty %}
 {% block title %}{{ title }}{% endblock %}
 {% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
-  <script src="/assets/filters.js" defer></script>
-  <script src="/assets/uplot.js" defer></script>
-  <script src="/assets/overview.js" defer></script>
-  <script src="/assets/event.js" defer></script>
-  <script src="/assets/htmx.js" defer></script>{% endblock %}
+  <script src="{{ crate::assets::url("filters.js") }}" defer></script>
+  <script src="{{ crate::assets::url("uplot.js") }}" defer></script>
+  <script src="{{ crate::assets::url("overview.js") }}" defer></script>
+  <script src="{{ crate::assets::url("event.js") }}" defer></script>
+  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}" aria-current="page">Events</a>
           <a class="nav" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}">Live</a>

@@ -1,9 +1,9 @@
 {% extends "base.html" %}
 {% import "empty.html" as empty %}
 {% block title %}Live events{% endblock %}
-{% block head %}<script src="/assets/filters.js" defer></script>
+{% block head %}<script src="{{ crate::assets::url("filters.js") }}" defer></script>
   <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
-  <script src="/assets/htmx.js" defer></script>{% endblock %}
+  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}">Events</a>
           <a class="nav" href="/live" aria-current="page">Live</a>
