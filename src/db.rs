@@ -54,6 +54,12 @@ const SCHEMA: &str = "
         value REAL,
         parameters TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS event_sequence (id INTEGER NOT NULL) STRICT;
+    INSERT INTO event_sequence (id)
+        SELECT ifnull(max(id), 0) FROM events HAVING NOT EXISTS (SELECT 1 FROM event_sequence);
+    CREATE TRIGGER IF NOT EXISTS event_sequence_after_insert AFTER INSERT ON events BEGIN
+        UPDATE event_sequence SET id = max(id, NEW.id);
+    END;
     -- Has every column the overview counts, so SQLite does not read the much larger table.
     CREATE INDEX IF NOT EXISTS events_for_counts ON events (app_id, is_test, received_at, name, user, session);
     -- SQLite appends the ID, so the latest events of an app are next to each other.
@@ -215,8 +221,8 @@ impl Database {
         let transaction = self.connection.transaction()?;
         {
             let mut insert = transaction.prepare_cached(
-                "INSERT INTO events (fingerprint, app_id, user, session, name, received_at, stored_at, is_test, value, parameters)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (fingerprint) DO NOTHING",
+                "INSERT INTO events (id, fingerprint, app_id, user, session, name, received_at, stored_at, is_test, value, parameters)
+                 VALUES ((SELECT id + 1 FROM event_sequence), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (fingerprint) DO NOTHING",
             )?;
             for event in events {
                 // Hashed again, so the database cannot be matched against identifiers from elsewhere.
@@ -386,7 +392,7 @@ impl Snapshot<'_> {
     /// Of all events, or 0.
     pub fn newest_id(&self) -> rusqlite::Result<i64> {
         self.transaction
-            .prepare_cached("SELECT ifnull(max(id), 0) FROM events")?
+            .prepare_cached("SELECT id FROM event_sequence")?
             .query_row([], |row| row.get(0))
     }
 

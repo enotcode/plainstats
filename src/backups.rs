@@ -4,7 +4,7 @@ use std::{
     fs, io,
     path::{Path as FilePath, PathBuf},
     sync::MutexGuard,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use askama::Template;
@@ -37,7 +37,7 @@ const KEEP: [usize; 5] = [1, 3, 7, 14, 30];
 const DEFAULT_KEEP: usize = 7;
 
 const CHECK_EVERY: Duration = Duration::from_secs(60);
-const RETRY_AFTER: i64 = DAY / 24;
+const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
 const NAME_TIME: &[BorrowedFormatItem] = format_description!("[year]-[month]-[day]-[hour][minute][second]");
 const UNFINISHED: &str = ".unfinished";
@@ -47,7 +47,7 @@ const UNFINISHED: &str = ".unfinished";
 pub struct Progress {
     is_running: bool,
     /// Why the last one failed, and when.
-    failure: Option<(String, i64)>,
+    failure: Option<(String, Instant)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -182,7 +182,7 @@ fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
 }
 
 /// When the next one is made, or `None` if there is no schedule.
-fn next(settings: Settings, backups: &[(Backup, u64)], failed_at: Option<i64>, now: i64) -> Option<i64> {
+fn next(settings: Settings, backups: &[(Backup, u64)], retry_in: Duration, now: i64) -> Option<i64> {
     if settings.schedule == 0 {
         return None;
     }
@@ -191,7 +191,7 @@ fn next(settings: Settings, backups: &[(Backup, u64)], failed_at: Option<i64>, n
         .iter()
         .find(|(backup, _)| !backup.is_manual && backup.time <= now);
     let next = last.map_or(now, |(backup, _)| backup.time + settings.schedule * DAY);
-    Some(next.max(failed_at.map_or(0, |time| time + RETRY_AFTER)))
+    Some(next.max(now + retry_in.as_millis() as i64))
 }
 
 fn progress(app: &App) -> MutexGuard<'_, Progress> {
@@ -235,7 +235,7 @@ async fn run(app: App, is_manual: bool) {
     }
     let mut progress = progress(&app);
     progress.is_running = false;
-    progress.failure = result.err().map(|error| (error, now()));
+    progress.failure = result.err().map(|error| (error, Instant::now()));
 }
 
 /// Makes the backups that are due, as long as the server runs.
@@ -247,10 +247,13 @@ pub async fn keep_schedule(app: App) {
     let mut interval = tokio::time::interval(CHECK_EVERY);
     loop {
         interval.tick().await;
-        let failed_at = progress(&app).failure.as_ref().map(|(_, time)| *time);
+        let retry_in = progress(&app)
+            .failure
+            .as_ref()
+            .map_or(Duration::ZERO, |(_, time)| RETRY_AFTER.saturating_sub(time.elapsed()));
         match (settings(&app).await, listed(&app).await) {
             (Ok(settings), Ok(backups)) => {
-                if next(settings, &backups, failed_at, now()).is_some_and(|next| next <= now()) {
+                if next(settings, &backups, retry_in, now()).is_some_and(|next| next <= now()) {
                     run(app.clone(), false).await;
                 }
             }
@@ -300,7 +303,10 @@ async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
         (progress.is_running, progress.failure.clone())
     };
     let backups = listed(app).await?;
-    let next = next(settings, &backups, failure.as_ref().map(|(_, time)| *time), now());
+    let retry_in = failure
+        .as_ref()
+        .map_or(Duration::ZERO, |(_, time)| RETRY_AFTER.saturating_sub(time.elapsed()));
+    let next = next(settings, &backups, retry_in, now());
     Ok(ListPart {
         is_running,
         error: failure.map(|(error, _)| error).unwrap_or_default(),
@@ -485,18 +491,26 @@ mod tests {
     fn next_backup_follows_the_schedule() {
         let now = 100 * DAY;
         let list = |backups: &[Backup]| -> Vec<_> { backups.iter().map(|backup| (backup.clone(), 0)).collect() };
-        assert_eq!(next(DAILY, &[], None, now), Some(now), "the first one is made at once");
+        assert_eq!(
+            next(DAILY, &[], Duration::ZERO, now),
+            Some(now),
+            "the first one is made at once"
+        );
         let backups = list(&[backup(now - 5, true), backup(now - 10, false), backup(now - DAY, false)]);
         assert_eq!(
-            next(DAILY, &backups, None, now),
+            next(DAILY, &backups, Duration::ZERO, now),
             Some(now - 10 + DAY),
             "manual ones do not count"
         );
-        assert_eq!(next(DAILY, &[], Some(now - 1), now), Some(now - 1 + RETRY_AFTER));
+        assert_eq!(next(DAILY, &[], RETRY_AFTER, now), Some(now + 60 * 60 * 1000));
         let wrong_clock = list(&[backup(now + 90 * DAY, false), backup(now - DAY, false)]);
-        assert_eq!(next(DAILY, &wrong_clock, None, now), Some(now), "it does not stop");
+        assert_eq!(
+            next(DAILY, &wrong_clock, Duration::ZERO, now),
+            Some(now),
+            "it does not stop"
+        );
         let never = Settings { schedule: 0, ..DAILY };
-        assert_eq!(next(never, &backups, None, now), None);
+        assert_eq!(next(never, &backups, Duration::ZERO, now), None);
     }
 
     /// A directory for a database and its backups.

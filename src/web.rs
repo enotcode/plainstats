@@ -272,7 +272,7 @@ pub async fn rows(State(app): State<App>, Query(parameters): Query<Parameters>) 
     let result = app
         .read(move |database| {
             let newest = database.newest_id()?;
-            // IDs are used again after the newest events were deleted.
+            // A restored backup can have an older cursor than the open page.
             let rows = database.latest(&filter, after.min(newest), ROW_LIMIT, RowView::from)?;
             Ok((newest, rows))
         })

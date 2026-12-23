@@ -863,11 +863,11 @@ async fn live_shows_what_arrived_last() {
     let rows = open(&server, "/rows?after=201&app=OTHER&mode=").await;
     assert_eq!((count(&rows), after(&rows)), (1, 202));
 
-    // The IDs of deleted events are used again.
+    // Deleted IDs are not reused, even if a new event arrives before the next poll.
     post(&server, "/apps/OTHER/delete", "name=Second+game").await;
-    assert_eq!(after(&open(&server, "/rows?after=202&app=&mode=").await), 201);
     ingest(&server, "/v3/com.example/", &json!([event("C")])).await;
-    assert_eq!(count(&open(&server, "/rows?after=201&app=&mode=").await), 1);
+    let rows = open(&server, "/rows?after=202&app=&mode=").await;
+    assert_eq!((count(&rows), after(&rows)), (1, 203));
 }
 
 #[tokio::test]
@@ -1215,4 +1215,28 @@ fn older_databases_keep_their_apps() {
     let _database = Database::open(&path).unwrap();
     let apps = db::read(&path, |database| database.apps()).unwrap();
     assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("ABC", "ABC"));
+}
+
+#[test]
+fn existing_database_keeps_event_sequence_after_reopening() {
+    let path = new_database();
+    let batch = |name| plainstats::event::parse_batch(json!([event(name)]).to_string().as_bytes()).unwrap();
+    let mut database = Database::open(&path).unwrap();
+    database.insert(&batch("First")).unwrap();
+    drop(database);
+
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection
+        .execute_batch("DROP TRIGGER event_sequence_after_insert; DROP TABLE event_sequence;")
+        .unwrap();
+    drop(connection);
+    let mut database = Database::open(&path).unwrap();
+    database.insert(&batch("Second")).unwrap();
+    drop(database);
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    connection.execute("DELETE FROM events", []).unwrap();
+    drop(connection);
+    let mut database = Database::open(&path).unwrap();
+    database.insert(&batch("Third")).unwrap();
+    assert_eq!(db::read(&path, |snapshot| snapshot.newest_id()).unwrap(), 3);
 }
