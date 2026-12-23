@@ -51,6 +51,7 @@ struct AppPage {
     form: AppDetails,
     error: String,
     saved: bool,
+    editing: bool,
     deleting: bool,
     delete_error: String,
 }
@@ -58,7 +59,7 @@ struct AppPage {
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct Parameters {
-    /// "add" or "delete".
+    /// The one to open: "add", "edit" or "delete".
     dialog: String,
     saved: bool,
 }
@@ -126,6 +127,7 @@ pub async fn create(State(app): State<App>, Form(form): Form<AppDetails>) -> Res
 struct Changes {
     rejected: Option<(AppDetails, String)>,
     saved: bool,
+    editing: bool,
     deleting: bool,
     delete_error: String,
 }
@@ -138,6 +140,7 @@ pub async fn show(
 ) -> Response {
     let changes = Changes {
         saved: parameters.saved,
+        editing: parameters.dialog == "edit",
         deleting: parameters.dialog == "delete",
         ..Changes::default()
     };
@@ -175,6 +178,7 @@ async fn app_page(app: &App, id: String, headers: &HeaderMap, changes: Changes) 
         form,
         error,
         saved: changes.saved,
+        editing: changes.editing,
         deleting: changes.deleting,
         delete_error: changes.delete_error,
     };
@@ -192,6 +196,7 @@ pub async fn update(
         Err(rejected) => {
             let changes = Changes {
                 rejected: Some(rejected),
+                editing: true,
                 ..Changes::default()
             };
             return app_page(&app, id, &headers, changes).await;

@@ -15,11 +15,13 @@
     });
   }
 
-  for (const dialog of document.querySelectorAll("dialog[open]")) {
-    open(dialog);
-    // So the dialog does not come back when the page is loaded again.
-    history.replaceState(null, "", location.pathname);
+  for (const dialog of document.querySelectorAll("dialog")) {
+    if (dialog.open) open(dialog);
+    // What was typed and then canceled does not come back.
+    dialog.addEventListener("close", () => dialog.querySelector("form").reset());
   }
+  // So a dialog or message does not come back when the page is loaded again.
+  if (location.search) history.replaceState(null, "", location.pathname);
 
   for (const button of document.querySelectorAll("[data-copy]")) {
     button.hidden = false;
