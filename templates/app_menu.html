@@ -1,5 +1,5 @@
 <details class="menu" name="filter">
-        <summary aria-label="App: {{ self.app_name() }}">{% for item in apps %}{% if item.id == *app %}{% call icon::of(item, "size-[1.1em]") %}{% endcall %}{% endif %}{% endfor %}<span class="truncate">{{ self.app_name() }}</span></summary>
+        <summary aria-label="App: {{ self.app_name() }}">{% for item in apps %}{% if item.id == *app %}{% call icon::of(item, "size-[0.9em]") %}{% endcall %}{% endif %}{% endfor %}{# The other filters are aligned with the text, not with the icon. #}<span class="self-baseline truncate">{{ self.app_name() }}</span></summary>
         <div>
           <a href="?app={{ self.other_filters() }}"{% if app.is_empty() %} aria-current="true"{% endif %}>All apps</a>
           {% for item in apps %}<a href="?app={{ item.id|urlencode }}{{ self.other_filters() }}"{% if item.id == *app %} aria-current="true"{% endif %}><span class="flex items-center gap-2.5">{% call icon::of(item, "size-6") %}{% endcall %}{{ item.name }}</span></a>
