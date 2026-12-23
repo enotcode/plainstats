@@ -27,7 +27,7 @@ pub async fn events(State(app): State<App>, Path(namespace): Path<String>, reque
     } else {
         &app.small_batches
     };
-    let _place = match places.try_acquire() {
+    let place = match places.clone().try_acquire_owned() {
         Ok(place) => place,
         Err(_) => return try_again(),
     };
@@ -38,15 +38,21 @@ pub async fn events(State(app): State<App>, Path(namespace): Path<String>, reque
     };
 
     // Never closed.
-    let _turn = app.batches.acquire().await;
-    let events = match blocking_result(move || Ok(event::parse_batch(&body))).await {
-        Ok(Ok(events)) => events,
-        Ok(Err(error)) => return (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
+    let turn = app.batches.clone().acquire_owned().await.expect("semaphore is open");
+    let parsed = blocking_result(move || {
+        let events = event::parse_batch(&body);
+        Ok((events, place, turn))
+    })
+    .await;
+    let (events, place, turn) = match parsed {
+        Ok((Ok(events), place, turn)) => (events, place, turn),
+        Ok((Err(error), _, _)) => return (StatusCode::UNPROCESSABLE_ENTITY, error).into_response(),
         Err(error) => return failed(&error),
     };
     let count = events.len();
     let result = app
         .write(move |database| {
+            let _permits = (place, turn);
             if let Some(id) = database.unknown_app(&events)? {
                 return Ok(Some(id));
             }

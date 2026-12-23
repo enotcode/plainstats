@@ -41,8 +41,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     }
     let address = config.address.clone();
     let app = App::new(config)?;
-    backups::clean_up(&app).await;
     let listener = tokio::net::TcpListener::bind(address).await?;
+    backups::clean_up(&app).await;
     println!("Dashboard: http://{}/", listener.local_addr()?);
 
     tokio::spawn(backups::keep_schedule(app.clone()));

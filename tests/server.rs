@@ -199,6 +199,44 @@ async fn batches_can_have_thousands_of_events() {
 }
 
 #[tokio::test]
+async fn cancelled_requests_keep_their_places_until_writes_finish() {
+    let path = new_database();
+    let mut database = Database::open(&path).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    let server = router(App::new(config(&path, "secret")).unwrap());
+    let lock = rusqlite::Connection::open(&path).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut requests = Vec::new();
+    for name in ["First", "Second"] {
+        let server = server.clone();
+        requests.push(tokio::spawn(async move {
+            ingest(&server, "/v3/com.example/", &json!([event(name)])).await
+        }));
+    }
+    let delay = std::time::Duration::from_millis(200);
+    tokio::time::sleep(delay).await;
+    let probe = async || tokio::time::timeout(delay, ingest(&server, "/v3/com.example/", &json!([1]))).await;
+    assert!(probe().await.is_err());
+    for request in requests {
+        request.abort();
+        assert!(request.await.unwrap_err().is_cancelled());
+    }
+    assert!(probe().await.is_err());
+    lock.execute_batch("ROLLBACK").unwrap();
+    assert_eq!(
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            ingest(&server, "/v3/com.example/", &json!([1]))
+        )
+        .await
+        .unwrap()
+        .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(count(&open(&server, "/live").await), 2);
+}
+
+#[tokio::test]
 async fn pages_stay_small() {
     let server = server();
     let mut long = event("Long");
