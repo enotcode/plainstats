@@ -10,7 +10,7 @@ use serde::Deserialize;
 
 use crate::{
     App,
-    db::{Breakdown, NumberSummary, RegisteredApp},
+    db::{Breakdown, NumberSummary, RegisteredApp, ValueCounts},
     event::is_valid_name,
     events::SDK_PREFIX,
     overview::{DayView, Total, grouped, rows, total},
@@ -20,6 +20,8 @@ use crate::{
 
 /// How many values are listed. The others are summed up.
 const VALUE_LIMIT: usize = 20;
+/// The same if they are ordered by value: a gap in the middle would be misleading.
+const ORDERED_VALUE_LIMIT: usize = 50;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -28,12 +30,18 @@ pub struct View {
     name: String,
     /// The parameter to break the event down by.
     by: String,
+    /// "value" to list numbers in their order, otherwise the most frequent values are first.
+    order: String,
 }
 
 impl View {
     /// What is not valid cannot have been sent.
     fn is_valid(&self) -> bool {
         (self.name.is_empty() || is_valid_name(&self.name)) && (self.by.is_empty() || is_valid_name(&self.by))
+    }
+
+    fn by_value(&self) -> bool {
+        self.order == "value"
     }
 
     fn stored_name(&self) -> Option<&str> {
@@ -49,6 +57,7 @@ struct EventPage {
     title: String,
     is_from_sdk: bool,
     by: String,
+    by_value: bool,
     apps: Vec<RegisteredApp>,
     app: String,
     is_test: bool,
@@ -75,7 +84,8 @@ impl EventPage {
 
     /// The rest of a link that changes another filter.
     fn view(&self) -> String {
-        format!("&name={}&by={}", self.name, self.by)
+        let order = if self.by_value { "value" } else { "" };
+        format!("&name={}&by={}&order={order}", self.name, self.by)
     }
 }
 
@@ -106,6 +116,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
         |(apps, [count, users], previous, daily, other_mode_has_events)| EventPage {
             title: view.stored_name().unwrap_or(NO_NAME).to_owned(),
             is_from_sdk: view.name.starts_with(SDK_PREFIX),
+            by_value: view.by_value(),
             name: view.name,
             by: view.by,
             has_events: has_events(&apps, &selection.app),
@@ -148,6 +159,9 @@ struct BreakdownPart {
     /// Empty if there are no parameters.
     by: String,
     parameters: Vec<String>,
+    /// The order that was chosen. It only applies to numbers.
+    by_value: bool,
+    has_numbers: bool,
     number: Option<[(&'static str, String); 3]>,
     rows: Vec<ValueView>,
 }
@@ -170,6 +184,7 @@ pub async fn breakdown(
     let selection = Selection::new(parameters);
     let selected = selection.clone();
     let name = view.stored_name().map(str::to_owned);
+    let by_value = view.by_value();
     let result = app
         .read(move |database| {
             let name = name.as_deref();
@@ -182,21 +197,48 @@ pub async fn breakdown(
             } else {
                 view.by
             };
-            let breakdown = database.breakdown(&range, name, &by, VALUE_LIMIT)?;
+            let breakdown = database.breakdown(&range, name, &by, ORDERED_VALUE_LIMIT)?;
             Ok((view.name, parameters, by, breakdown))
         })
         .await;
 
-    respond(result.map(|(name, parameters, by, breakdown)| BreakdownPart {
-        name,
-        app: selection.app,
-        is_test: selection.is_test,
-        days: selection.days,
-        by,
-        parameters,
-        number: breakdown.number.as_ref().map(summary),
-        rows: values(breakdown),
+    respond(result.map(|(name, parameters, by, mut breakdown)| {
+        let has_numbers = has_numbers(&breakdown);
+        if by_value && has_numbers {
+            // Events without the parameter are last.
+            let order = |value: &ValueCounts| number(value).unwrap_or(f64::INFINITY);
+            breakdown.values.sort_by(|a, b| order(a).total_cmp(&order(b)));
+        } else {
+            for value in breakdown.values.drain(VALUE_LIMIT.min(breakdown.values.len())..) {
+                breakdown.other_values += 1;
+                breakdown.other_count += value.count;
+            }
+        }
+        BreakdownPart {
+            name,
+            app: selection.app,
+            is_test: selection.is_test,
+            days: selection.days,
+            by,
+            parameters,
+            by_value,
+            has_numbers,
+            number: breakdown.number.as_ref().map(summary),
+            rows: values(breakdown),
+        }
     }))
+}
+
+fn number(value: &ValueCounts) -> Option<f64> {
+    let number: f64 = value.value.as_ref()?.parse().ok()?;
+    number.is_finite().then_some(number)
+}
+
+/// Whether there are several values, and all of them are numbers.
+fn has_numbers(breakdown: &Breakdown) -> bool {
+    let is_set = |value: &&ValueCounts| value.value.as_ref().is_some_and(|text| !text.is_empty());
+    let mut values = breakdown.values.iter().filter(is_set);
+    values.clone().count() > 1 && values.all(|value| number(value).is_some())
 }
 
 fn values(breakdown: Breakdown) -> Vec<ValueView> {

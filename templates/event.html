@@ -37,7 +37,7 @@
       {% endfor %}
     </div>
     {% include "days.html" %}
-    <section id="breakdown" class="mt-14" hx-get="/breakdown?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ by }}" hx-trigger="load" hx-swap="outerHTML">
+    <section id="breakdown" class="mt-14" hx-get="/breakdown?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ by }}&amp;order={% if by_value %}value{% endif %}" hx-trigger="load" hx-swap="outerHTML">
       <h2 class="text-lg font-semibold">Breakdown</h2>
       <p class="mt-3 text-muted" role="status" data-status>Counting…</p>
     </section>

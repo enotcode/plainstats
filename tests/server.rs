@@ -664,6 +664,41 @@ async fn breakdown_sums_up_rare_values() {
 }
 
 #[tokio::test]
+async fn numbers_can_be_listed_in_their_order() {
+    let server = server();
+    let mut batch = Vec::new();
+    // The higher ones are more frequent, so both orders are different.
+    for level in 1..=30 {
+        for number in 0..level {
+            let mut event = played("anna", &format!("{level}-{number}"), Duration::ZERO);
+            event["Level.number"] = json!(level.to_string());
+            event["Result"] = json!(if level > 9 { "won" } else { "lost" });
+            batch.push(event);
+        }
+    }
+    batch.push(played("anna", "S", Duration::ZERO));
+    batch.last_mut().unwrap()["Level.number"] = Value::Null;
+    ingest(&server, "/v3/com.example/", &json!(batch)).await;
+    let names = |page: &str| -> Vec<String> { broken_down(page).iter().map(|row| row[0].to_owned()).collect() };
+
+    let path = "/breakdown?name=Level.done&by=Level.number";
+    let frequent = open(&server, path).await;
+    assert_eq!(names(&frequent)[..2], ["30", "29"]);
+    assert_eq!(names(&frequent)[20], "11 other values");
+    assert!(frequent.contains("aria-label=\"Order\""));
+
+    let ordered = names(&open(&server, &format!("{path}&order=value")).await);
+    let mut expected: Vec<_> = (1..=30).map(|level| level.to_string()).collect();
+    expected.push("(not set)".into());
+    assert_eq!(ordered, expected);
+
+    // Text has no such order.
+    let text = open(&server, "/breakdown?name=Level.done&by=Result&order=value").await;
+    assert_eq!(names(&text), ["won", "lost", "(not set)"]);
+    assert!(!text.contains("aria-label=\"Order\""));
+}
+
+#[tokio::test]
 async fn live_events_with_one_name() {
     let server = server();
     let mut unnamed = event("A");
