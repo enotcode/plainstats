@@ -8,6 +8,7 @@ pub mod db;
 pub mod event;
 pub mod event_page;
 pub mod events;
+pub mod health;
 pub mod icons;
 pub mod ingest;
 pub mod login;
@@ -127,6 +128,7 @@ pub fn router(app: App) -> Router {
         .route("/apps/{id}/icon", get(icons::icon))
         .route("/apps/{id}/delete", post(apps::delete))
         .layer(middleware::from_fn_with_state(app.clone(), login::protect))
+        .route("/health", get(health::show))
         .route("/login", get(login::show).post(login::log_in))
         .route("/logout", post(login::log_out))
         // The login needs them too, and they are not secret.

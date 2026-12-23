@@ -21,4 +21,6 @@ ENV PLAINSTATS_ADDRESS=0.0.0.0:8080 PLAINSTATS_DATABASE=/data/plainstats.db SQLI
 ENV PLAINSTATS_REQUIRE_VOLUME=true
 USER 1000:1000
 EXPOSE 8080
+# Asked often while it starts, because some proxies wait for the first success.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --start-interval=2s CMD ["/plainstats", "health"]
 ENTRYPOINT ["/plainstats"]

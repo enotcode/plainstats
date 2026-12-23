@@ -4,6 +4,10 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+### Added
+
+- A health check: Docker and hosting panels can see whether the server works. It is available at `/health` too, for example for a monitoring service.
+
 ## [0.1.2]
 
 ### Added

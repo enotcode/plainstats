@@ -248,6 +248,13 @@ impl Database {
         transaction.commit()
     }
 
+    /// Fails if the database cannot be read.
+    pub fn check(&self) -> rusqlite::Result<()> {
+        self.connection
+            .prepare_cached("SELECT count(*) FROM settings")?
+            .query_row([], |_| Ok(()))
+    }
+
     pub fn has_session(&self, hash: &[u8], now: i64) -> rusqlite::Result<bool> {
         self.connection
             .prepare_cached("SELECT EXISTS (SELECT 1 FROM sessions WHERE hash = ?1 AND expires_at > ?2)")?

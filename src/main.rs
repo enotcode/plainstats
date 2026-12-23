@@ -1,6 +1,6 @@
 use std::env;
 
-use plainstats::{App, Config, config, db, router, volume};
+use plainstats::{App, Config, config, db, health, router, volume};
 
 #[tokio::main]
 async fn main() {
@@ -20,7 +20,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             println!("Saved a copy of the database as {target}");
             Ok(())
         }
-        _ => Err("use it without arguments to start the server, or: plainstats backup <file>".into()),
+        // For Docker, which only needs the exit code.
+        ["health"] => Ok(health::check(&Config::load()?.address)?),
+        _ => {
+            Err("use it without arguments to start the server, or: plainstats backup <file>, plainstats health".into())
+        }
     }
 }
 

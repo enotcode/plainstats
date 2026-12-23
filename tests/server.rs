@@ -923,6 +923,26 @@ async fn icons_of_apps() {
     assert!(!open(&server, "/apps/FROG").await.contains("/apps/FROG/icon"));
 }
 
+#[tokio::test]
+async fn health_check_needs_no_login() {
+    let request = Request::get("/health").body(Body::empty()).unwrap();
+    assert_eq!(send(&server(), request).await, (StatusCode::OK, "ok".into()));
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap().to_string();
+    let running = tokio::spawn(axum::serve(listener, server()).into_future());
+    let check = async || {
+        let address = address.clone();
+        tokio::task::spawn_blocking(move || plainstats::health::check(&address))
+            .await
+            .unwrap()
+    };
+    assert_eq!(check().await, Ok(()));
+    running.abort();
+    let _ = running.await;
+    assert!(check().await.is_err(), "nothing listens there anymore");
+}
+
 #[test]
 fn backup_has_everything_that_is_stored() {
     let path = new_database();
