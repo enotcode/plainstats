@@ -14,6 +14,7 @@ pub mod icons;
 pub mod ingest;
 pub mod login;
 pub mod overview;
+pub mod remember;
 pub mod selection;
 pub mod volume;
 pub mod web;
@@ -118,12 +119,15 @@ pub fn router(app: App) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(cors);
 
-    let dashboard = Router::new()
+    let filtered = Router::new()
         .route("/", get(overview::page))
         .route("/events", get(events::page))
         .route("/event", get(event_page::page))
-        .route("/breakdown", get(event_page::breakdown))
         .route("/live", get(web::live))
+        .layer(middleware::from_fn_with_state(app.clone(), remember::filters));
+
+    let dashboard = filtered
+        .route("/breakdown", get(event_page::breakdown))
         .route("/rows", get(web::rows))
         .route("/apps", get(apps::list).post(apps::create))
         .route("/apps/check", get(app_form::check))

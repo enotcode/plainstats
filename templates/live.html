@@ -49,7 +49,7 @@
         {% call empty::art("quiet") %}{% endcall %}
         <h2 class="mt-8 text-xl font-semibold tracking-tight">No {{ mode }} events{% if !name_filter.is_empty() %} with this name{% endif %}</h2>
         <p class="mt-2 text-muted">New ones appear here within two seconds.</p>
-        <a class="button mt-6" href="/live?app={{ app|urlencode }}">Show all events</a>
+        <a class="button mt-6" href="/live?app={{ app|urlencode }}&amp;mode=">Show all events</a>
         {% else %}
         {% call empty::art("waiting") %}{% endcall %}
         <h2 class="mt-8 text-xl font-semibold tracking-tight">Waiting for the first event</h2>

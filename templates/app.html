@@ -3,7 +3,7 @@
 {% block title %}{{ app.name }}{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app.id|urlencode }}">Overview</a>
           <a class="nav" href="/events?app={{ app.id|urlencode }}">Events</a>
-          <a class="nav" href="/live?app={{ app.id|urlencode }}">Live</a>
+          <a class="nav" href="/live?app={{ app.id|urlencode }}&amp;mode=">Live</a>
           <a class="nav" href="/apps" aria-current="page">My apps</a>
           <a class="nav" href="/backups">Backups</a>{% endblock %}
 {% block head %}<script src="{{ crate::assets::url("apps.js") }}" defer></script>{% endblock %}

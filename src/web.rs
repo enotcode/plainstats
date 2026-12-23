@@ -43,6 +43,23 @@ pub fn is_https(headers: &HeaderMap) -> bool {
         .is_some_and(|scheme| scheme.as_bytes() == b"https")
 }
 
+/// The value of the cookie with this name.
+pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
+    headers
+        .get_all(header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|cookies| cookies.split(';'))
+        .find_map(|cookie| cookie.trim().strip_prefix(name)?.strip_prefix('='))
+}
+
+/// The header that sets a cookie which scripts cannot read.
+pub fn new_cookie(name: &str, value: &str, seconds: i64, headers: &HeaderMap) -> String {
+    // Without HTTPS, browsers would ignore a secure cookie.
+    let secure = if is_https(headers) { "; Secure" } else { "" };
+    format!("{name}={value}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Lax{secure}")
+}
+
 /// In milliseconds since 1970.
 pub fn now() -> i64 {
     (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64

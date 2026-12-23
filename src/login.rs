@@ -18,7 +18,7 @@ use tokio::{sync::Semaphore, time::sleep};
 use crate::{
     App, Config,
     db::DAY,
-    web::{is_https, now, respond},
+    web::{cookie, new_cookie, now, respond},
 };
 
 const COOKIE: &str = "plainstats_session";
@@ -131,12 +131,7 @@ pub async fn log_out(State(app): State<App>, headers: HeaderMap) -> Response {
 }
 
 fn session_token(headers: &HeaderMap) -> Option<&str> {
-    headers
-        .get_all(header::COOKIE)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|cookies| cookies.split(';'))
-        .find_map(|cookie| cookie.trim().strip_prefix(COOKIE)?.strip_prefix('='))
+    cookie(headers, COOKIE)
 }
 
 /// What is stored of a session. A new user name or password ends all sessions, because the hash changes.
@@ -150,10 +145,7 @@ fn session_hash(token: &str, config: &Config) -> [u8; 32] {
 }
 
 fn set_cookie(token: &str, seconds: i64, headers: &HeaderMap) -> AppendHeaders<[(header::HeaderName, String); 1]> {
-    // Without HTTPS, browsers would ignore a secure cookie.
-    let secure = if is_https(headers) { "; Secure" } else { "" };
-    let cookie = format!("{COOKIE}={token}; Path=/; Max-Age={seconds}; HttpOnly; SameSite=Lax{secure}");
-    AppendHeaders([(header::SET_COOKIE, cookie)])
+    AppendHeaders([(header::SET_COOKIE, new_cookie(COOKIE, token, seconds, headers))])
 }
 
 /// Hashes have the same length, so the comparison does not reveal the length of the password.

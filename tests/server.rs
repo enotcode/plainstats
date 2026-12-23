@@ -462,6 +462,61 @@ async fn overview_filters() {
     assert!(open(&quiet, "/").await.contains("No events in the last 30 days"));
 }
 
+/// The cookie with the filters that a page sets, together with the one of the login.
+async fn choose(server: &Router, path: &str, cookies: &str) -> String {
+    let request = Request::get(path)
+        .header(header::COOKIE, cookies)
+        .body(Body::empty())
+        .unwrap();
+    let response = server.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let filters = response.headers()[header::SET_COOKIE].to_str().unwrap();
+    let login = cookies.split(';').next().unwrap();
+    format!("{login}; {}", filters.split(';').next().unwrap())
+}
+
+#[tokio::test]
+async fn filters_are_remembered() {
+    let server = server();
+    let leads = async |path: &str, cookies: &str| {
+        let (status, location) = visit(&server, path, cookies).await;
+        assert_eq!(status == StatusCode::SEE_OTHER, !location.is_empty());
+        location
+    };
+    let login = cookie(&server).await;
+    assert_eq!(leads("/", &login).await, "", "nothing was chosen yet");
+
+    let cookies = choose(&server, "/?app=ABC&mode=test&days=7", &login).await;
+    assert_eq!(leads("/", &cookies).await, "/?app=ABC&mode=test&days=7");
+    assert_eq!(
+        leads("/live", &cookies).await,
+        "/live?app=ABC&mode=test",
+        "it has no period"
+    );
+    assert_eq!(
+        leads("/events?app=&from=sdk", &cookies).await,
+        "/events?app=&from=sdk&mode=test&days=7"
+    );
+    assert_eq!(
+        leads("/?app=ABC&mode=test&days=7", &cookies).await,
+        "",
+        "no endless redirect"
+    );
+    assert_eq!(leads("/apps", &cookies).await, "");
+
+    let cookies = choose(&server, "/live?app=&mode=", &cookies).await;
+    assert_eq!(
+        leads("/", &cookies).await,
+        "/?days=7&app=&mode=",
+        "Live keeps the period"
+    );
+
+    let cookies = choose(&server, "/?app=OTHER&mode=wrong&days=8", &login).await;
+    assert_eq!(leads("/", &cookies).await, "/?app=OTHER", "only what is valid");
+    post(&server, "/apps/OTHER/delete", "name=Second+game").await;
+    assert_eq!(leads("/", &cookies).await, "", "the app does not exist anymore");
+}
+
 #[tokio::test]
 async fn overview_without_production_events() {
     let server = server();

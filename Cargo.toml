@@ -10,6 +10,7 @@ repository = "https://github.com/enotcode/plainstats"
 askama = "0.16"
 axum = "0.8"
 dotenvy = "0.15"
+form_urlencoded = "1"
 getrandom = "0.4"
 hex = "0.4"
 rusqlite = { version = "0.44", features = ["bundled"] }

@@ -8,7 +8,7 @@
       {% else if !has_events %}
       {% call empty::art("waiting") %}{% endcall %}
       <h2 class="mt-8 text-xl font-semibold tracking-tight">No events yet</h2>
-      <p class="mt-2 max-w-prose text-muted">Copy the keys into your SDK and start the app. The first event appears under <a class="link" href="/live">Live</a> within seconds.</p>
+      <p class="mt-2 max-w-prose text-muted">Copy the keys into your SDK and start the app. The first event appears under <a class="link" href="/live?app={{ app|urlencode }}&amp;mode=">Live</a> within seconds.</p>
       <a class="button mt-6" href="/apps{% if !app_with_keys.is_empty() %}/{{ app_with_keys|urlencode_strict }}{% endif %}">Show keys</a>
       {% else %}
       {% call empty::art("quiet") %}{% endcall %}

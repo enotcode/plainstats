@@ -628,6 +628,7 @@ dependencies = [
  "askama",
  "axum",
  "dotenvy",
+ "form_urlencoded",
  "getrandom 0.4.4",
  "hex",
  "rusqlite",
