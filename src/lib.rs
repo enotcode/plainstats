@@ -4,6 +4,7 @@ pub mod apps;
 pub mod config;
 pub mod db;
 pub mod event;
+pub mod event_page;
 pub mod events;
 pub mod ingest;
 pub mod login;
@@ -104,6 +105,8 @@ pub fn router(app: App) -> Router {
     let dashboard = Router::new()
         .route("/", get(overview::page))
         .route("/events", get(events::page))
+        .route("/event", get(event_page::page))
+        .route("/breakdown", get(event_page::breakdown))
         .route("/live", get(web::live))
         .route("/rows", get(web::rows))
         .route("/apps", get(apps::list).post(apps::create))
@@ -117,6 +120,7 @@ pub fn router(app: App) -> Router {
         .route("/assets/htmx.js", get(web::htmx))
         .route("/assets/uplot.js", get(web::uplot))
         .route("/assets/apps.js", get(web::apps_js))
+        .route("/assets/event.js", get(web::event_js))
         .route("/assets/events.js", get(web::events_js))
         .route("/assets/filters.js", get(web::filters_js))
         .route("/assets/overview.js", get(web::overview_js))

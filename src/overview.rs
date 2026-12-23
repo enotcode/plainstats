@@ -11,22 +11,22 @@ use time::{OffsetDateTime, macros::format_description};
 
 use crate::{
     App,
-    db::{Counts, DAY, RegisteredApp},
+    db::{DAY, RegisteredApp},
     selection::{PERIODS, Parameters, Selection, change},
     web::{app_name, app_with_keys, has_events, respond},
 };
 
-struct Total {
-    label: &'static str,
-    value: String,
-    change: String,
+pub struct Total {
+    pub label: &'static str,
+    pub value: String,
+    pub change: String,
 }
 
-struct DayView {
+pub struct DayView<const COLUMNS: usize> {
     /// For the chart, such as 2026-12-23.
-    date: String,
-    label: String,
-    counts: [String; 3],
+    pub date: String,
+    pub label: String,
+    pub counts: [String; COLUMNS],
 }
 
 #[derive(Template)]
@@ -38,7 +38,7 @@ struct OverviewPage {
     days: i64,
     totals: [Total; 3],
     /// The newest first. Empty if there are no events.
-    rows: Vec<DayView>,
+    rows: Vec<DayView<3>>,
     /// One of the selected apps has events, but maybe not in this period.
     has_events: bool,
     app_with_keys: String,
@@ -100,14 +100,21 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
             rows: if daily.is_empty() {
                 Vec::new()
             } else {
-                rows(first_day, today, daily)
+                {
+                    let daily = daily.into_iter();
+                    rows(
+                        first_day,
+                        today,
+                        daily.map(|(day, counts)| (day, [counts.players, counts.sessions, counts.installs])),
+                    )
+                }
             },
             other_mode_has_events,
         }),
     )
 }
 
-fn total(label: &'static str, current: i64, previous: i64, days: i64) -> Total {
+pub fn total(label: &'static str, current: i64, previous: i64, days: i64) -> Total {
     Total {
         label,
         value: grouped(current),
@@ -118,19 +125,24 @@ fn total(label: &'static str, current: i64, previous: i64, days: i64) -> Total {
     }
 }
 
-fn rows(first_day: i64, today: i64, daily: Vec<(i64, Counts)>) -> Vec<DayView> {
-    let daily: HashMap<i64, Counts> = daily.into_iter().collect();
+/// All days, the newest first, also those without events.
+pub fn rows<const COLUMNS: usize>(
+    first_day: i64,
+    today: i64,
+    daily: impl Iterator<Item = (i64, [i64; COLUMNS])>,
+) -> Vec<DayView<COLUMNS>> {
+    let daily: HashMap<_, _> = daily.collect();
     (first_day..=today)
         .rev()
         .filter_map(|day| {
             let date = OffsetDateTime::from_unix_timestamp(day * DAY / 1000).ok()?;
-            let counts = daily.get(&day).copied().unwrap_or_default();
+            let counts = daily.get(&day).copied().unwrap_or([0; COLUMNS]);
             Some(DayView {
                 date: date.format(format_description!("[year]-[month]-[day]")).ok()?,
                 label: date
                     .format(format_description!("[month repr:short] [day padding:none], [year]"))
                     .ok()?,
-                counts: [counts.players, counts.sessions, counts.installs].map(grouped),
+                counts: counts.map(grouped),
             })
         })
         .collect()

@@ -18,7 +18,7 @@ use crate::{
 };
 
 /// SDKs send events with this prefix by themselves.
-const SDK_PREFIX: &str = "TelemetryDeck.";
+pub const SDK_PREFIX: &str = "TelemetryDeck.";
 
 /// More are only possible if an app puts changing values into the names.
 const ROW_LIMIT: usize = 1000;
@@ -32,6 +32,8 @@ pub struct View {
 
 struct RowView {
     name: String,
+    /// Empty for events without a name.
+    name_in_link: String,
     count: String,
     /// In percent of the most frequent event.
     share: String,
@@ -135,6 +137,7 @@ fn rows(events: Vec<EventCounts>, previous: Vec<EventCounts>) -> Vec<RowView> {
                 share: format!("{:.1}", event.count as f64 / most as f64 * 100.0),
                 change: change(event.count, before).unwrap_or_else(|| without_change.into()),
                 players: grouped(event.players),
+                name_in_link: event.name.clone().unwrap_or_default(),
                 name: event.name.unwrap_or_else(|| NO_NAME.into()),
             }
         })

@@ -18,13 +18,16 @@
       <details class="menu" name="filter">
         <summary aria-label="Mode: {% if mode.is_empty() %}all{% else %}{{ mode }}{% endif %} events">{% if mode.is_empty() %}all{% else %}{{ mode }}{% endif %} events</summary>
         <div>
-          <a href="?app={{ app|urlencode }}&amp;mode="{% if mode.is_empty() %} aria-current="true"{% endif %}>all events</a>
-          <a href="?app={{ app|urlencode }}&amp;mode=production"{% if mode == "production" %} aria-current="true"{% endif %}>production events</a>
-          <a href="?app={{ app|urlencode }}&amp;mode=test"{% if mode == "test" %} aria-current="true"{% endif %}>test events</a>
+          <a href="?app={{ app|urlencode }}&amp;mode={{ name_filter }}"{% if mode.is_empty() %} aria-current="true"{% endif %}>all events</a>
+          <a href="?app={{ app|urlencode }}&amp;mode=production{{ name_filter }}"{% if mode == "production" %} aria-current="true"{% endif %}>production events</a>
+          <a href="?app={{ app|urlencode }}&amp;mode=test{{ name_filter }}"{% if mode == "test" %} aria-current="true"{% endif %}>test events</a>
         </div>
       </details>
       <span class="flex items-center gap-2.5">live <span class="size-2.5 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true"></span></span>
     </div>
+    {% if !name_filter.is_empty() %}
+    <p class="mt-5 flex flex-wrap items-baseline gap-x-4 gap-y-1"><span class="wrap-anywhere">Only <strong>{{ only_name }}</strong></span><a class="link text-sm" href="?app={{ app|urlencode }}&amp;mode={{ mode }}">Show all names</a></p>
+    {% endif %}
     <div class="feed mt-8 sm:mt-10 overflow-x-auto">
       <table class="w-full text-left text-sm">
         <thead class="text-muted">
@@ -42,7 +45,7 @@
       <section class="empty">
         {% if has_events %}
         {% call empty::art("quiet") %}{% endcall %}
-        <h2 class="mt-8 text-xl font-semibold tracking-tight">No {{ mode }} events</h2>
+        <h2 class="mt-8 text-xl font-semibold tracking-tight">No {{ mode }} events{% if !name_filter.is_empty() %} with this name{% endif %}</h2>
         <p class="mt-2 text-muted">New ones appear here within two seconds.</p>
         <a class="button mt-6" href="/live?app={{ app|urlencode }}">Show all events</a>
         {% else %}

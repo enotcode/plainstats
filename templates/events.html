@@ -44,7 +44,7 @@
           {% for row in rows %}
           <tr class="border-t border-line" data-event="{{ row.name }}">
             <th class="cell text-left font-semibold wrap-anywhere">
-              {{ row.name }}
+              <a class="hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent" href="/event?name={{ row.name_in_link }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">{{ row.name }}</a>
               <svg class="mt-1.5 block h-1 w-full" aria-hidden="true"><rect class="fill-accent" width="{{ row.share }}%" height="4" rx="2"/></svg>
             </th>
             <td class="cell align-top">{{ row.count }}</td>

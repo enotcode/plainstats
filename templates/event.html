@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "empty.html" as empty %}
+{% block title %}{{ title }}{% endblock %}
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
+  <script src="/assets/filters.js" defer></script>
+  <script src="/assets/uplot.js" defer></script>
+  <script src="/assets/overview.js" defer></script>
+  <script src="/assets/event.js" defer></script>
+  <script src="/assets/htmx.js" defer></script>{% endblock %}
+{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Overview</a>
+          <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}" aria-current="page">Events</a>
+          <a class="nav" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}">Live</a>
+          <a class="nav" href="/apps">My apps</a>{% endblock %}
+{% block content %}
+    <a class="group inline-flex items-center gap-2.5 text-sm text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{% if is_from_sdk %}&amp;from=sdk{% endif %}"><span class="size-2 rotate-45 border-b-2 border-l-2 border-accent" aria-hidden="true"></span>All events</a>
+    <div class="mt-3 flex flex-wrap items-baseline gap-x-5 gap-y-1">
+      <h1 class="text-2xl font-semibold tracking-tight wrap-anywhere sm:text-3xl">{{ title }}</h1>
+      <a class="link text-sm" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;name={{ name }}">Show the latest in Live</a>
+    </div>
+    <div class="mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-2 text-lg font-semibold tracking-tight" role="group" aria-label="Filters">
+      {% include "filters.html" %}
+    </div>
+    {% if rows.is_empty() %}
+    {% include "no_events.html" %}
+    {% else %}
+    <div class="mt-10 grid gap-x-12 gap-y-12 md:grid-cols-2">
+      {% for total in totals %}
+      <section class="min-w-0">
+        <dl class="flex flex-wrap items-baseline gap-x-3">
+          <dt class="w-full text-sm font-semibold">{{ total.label }}</dt>
+          <dd class="text-4xl font-bold tracking-tighter">{{ total.value }}</dd>
+          <dd class="text-sm text-muted">{{ total.change }}</dd>
+        </dl>
+        <div class="mt-5 h-52" data-chart="{{ loop.index }}" role="img" aria-label="{{ total.label }} per day. The table below has the same numbers."></div>
+      </section>
+      {% endfor %}
+    </div>
+    {% include "days.html" %}
+    <section id="breakdown" class="mt-14" hx-get="/breakdown?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ by }}" hx-trigger="load" hx-swap="outerHTML">
+      <h2 class="text-lg font-semibold">Breakdown</h2>
+      <p class="mt-3 text-muted" role="status" data-status>Counting…</p>
+    </section>
+    {% endif %}
+{% endblock %}

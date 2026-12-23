@@ -31,31 +31,7 @@
       </section>
       {% endfor %}
     </div>
-    <p class="mt-8 text-sm text-muted">Days are in UTC. Today is faded, because it is not over yet.</p>
-
-    <details class="mt-6 border-t border-line pt-4">
-      <summary class="cursor-pointer font-semibold focus-visible:outline-2 focus-visible:outline-accent">Daily numbers</summary>
-      <div class="mt-3 overflow-x-auto">
-        <table class="w-full text-right text-sm tabular-nums">
-          <thead class="text-muted">
-            <tr>
-              <th class="cell text-left font-normal">Day (UTC)</th>
-              <th class="cell font-normal">Players</th>
-              <th class="cell font-normal">Sessions</th>
-              <th class="cell font-normal">New installs</th>
-            </tr>
-          </thead>
-          <tbody id="days">
-            {% for row in rows %}
-            <tr class="border-t border-line">
-              <th class="cell text-left font-normal whitespace-nowrap"><time datetime="{{ row.date }}">{{ row.label }}</time></th>
-              {% for count in row.counts %}<td class="cell">{{ count }}</td>{% endfor %}
-            </tr>
-            {% endfor %}
-          </tbody>
-        </table>
-      </div>
-    </details>
+    {% include "days.html" %}
     {% endif %}
     {% endif %}
 {% endblock %}

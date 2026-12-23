@@ -1,0 +1,50 @@
+<section id="breakdown" class="mt-14 [&.htmx-request]:opacity-50" data-by="{{ by }}">
+      {% if let Some(number) = number %}
+      <dl class="mb-12 flex flex-wrap gap-x-12 gap-y-4">
+        {% for (label, value) in number %}<div><dt class="text-sm font-semibold">{{ label }}</dt><dd class="text-2xl font-bold tracking-tight tabular-nums">{{ value }}</dd></div>
+        {% endfor %}
+      </dl>
+      {% endif %}
+      {% if by.is_empty() %}
+      <p class="text-muted">This event has no parameters to break it down by.</p>
+      {% else %}
+      <div class="flex flex-wrap items-baseline gap-x-2 gap-y-2 text-lg font-semibold">
+        <h2 class="max-sm:w-full">Breakdown by</h2>
+        <details class="menu" name="filter">
+          <summary aria-label="Parameter: {{ by }}"><span class="min-w-0 wrap-anywhere">{{ by }}</span></summary>
+          <div hx-target="#breakdown" hx-swap="outerHTML" hx-indicator="#breakdown" hx-sync="#breakdown:replace">
+            {% for item in parameters %}{% if !self.is_from_sdk(item) %}<a href="/event?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ item }}" hx-get="/breakdown?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ item }}" hx-replace-url="/event?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ item }}"{% if item == &*by %} aria-current="true"{% endif %}>{{ item }}</a>
+            {% endif %}{% endfor %}
+            {% for item in parameters %}{% if self.is_from_sdk(item) %}<a href="/event?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ item }}" hx-get="/breakdown?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ item }}" hx-replace-url="/event?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ item }}"{% if item == &*by %} aria-current="true"{% endif %}>{{ item }}</a>
+            {% endif %}{% endfor %}
+          </div>
+        </details>
+      </div>
+      <div class="mt-5 overflow-x-auto">
+        <table class="w-full text-right text-sm tabular-nums">
+          <thead class="text-muted">
+            <tr>
+              <th class="cell w-full text-left font-normal">Value</th>
+              <th class="cell font-normal">Count</th>
+              <th class="cell font-normal">Share</th>
+              <th class="cell font-normal">Players</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+            <tr class="border-t border-line" data-value>
+              <th class="cell text-left wrap-anywhere {% if row.is_value %}font-semibold{% else %}font-normal text-muted{% endif %}">
+                {{ row.label }}
+                <svg class="mt-1.5 block h-1 w-full" aria-hidden="true"><rect class="{% if row.is_value %}fill-accent{% else %}fill-muted{% endif %}" width="{{ row.share }}%" height="4" rx="2"/></svg>
+              </th>
+              <td class="cell align-top">{{ row.count }}</td>
+              <td class="cell align-top text-muted">{{ row.share }}%</td>
+              <td class="cell align-top">{{ row.players }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% endif %}
+      <p class="mt-4 text-danger" role="status" data-status></p>
+    </section>

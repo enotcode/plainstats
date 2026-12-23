@@ -520,6 +520,148 @@ async fn events_page_without_own_events() {
     );
 }
 
+/// The rows of a breakdown: value, count, share and players.
+fn broken_down(html: &str) -> Vec<Vec<&str>> {
+    html.split(" data-value>")
+        .skip(1)
+        .map(|row| {
+            let label = row.split_once("<th ").unwrap().1.split_once('>').unwrap().1;
+            let cells = row.split("<td ").skip(1);
+            let cells = cells.map(|cell| cell.split_once('>').unwrap().1.split_once("</td>").unwrap().0);
+            [label.split_once("<svg").unwrap().0.trim()]
+                .into_iter()
+                .chain(cells)
+                .collect()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn event_page_counts_only_this_event() {
+    let server = server();
+    let mut other = played("carl", "S", Duration::ZERO);
+    other["type"] = json!("Other");
+    let mut unnamed = played("carl", "S", Duration::ZERO);
+    unnamed["type"] = Value::Null;
+    let batch = json!([
+        played("anna", "S", Duration::ZERO),
+        played("anna", "T", Duration::ZERO),
+        played("ben", "S", Duration::days(1)),
+        played("ben", "S", Duration::days(8)),
+        other,
+        unnamed,
+        event("Test"),
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+    let page = open(&server, "/event?name=Level.done&days=7").await;
+    assert_eq!(
+        totals(&page),
+        ["3", "+200% vs previous 7 days", "2", "+100% vs previous 7 days"]
+    );
+    assert_eq!(day(&page, Duration::ZERO), ["2", "1"]);
+    assert_eq!(day(&page, Duration::days(1)), ["1", "1"]);
+    assert_eq!(day(&page, Duration::days(2)), ["0", "0"]);
+    assert_eq!(totals(&open(&server, "/event?name=").await)[0], "1");
+
+    let test = open(&server, "/event?name=Test").await;
+    assert!(test.contains("Only test events in the last 30 days"));
+    assert!(
+        open(&server, "/event?name=Nothing")
+            .await
+            .contains("No events in the last 30 days")
+    );
+    let cookie = cookie(&server).await;
+    for path in [
+        "/event?name=%22%3E",
+        "/event?name=A&by=%22%3E",
+        "/breakdown?name=A&by=%22",
+    ] {
+        assert_eq!(visit(&server, path, &cookie).await.0, StatusCode::NOT_FOUND, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn breakdown_by_parameter() {
+    let server = server();
+    let with = |user: &str, level: Value, value: Value| {
+        let mut event = played(user, "S", Duration::ZERO);
+        event["Level.number"] = level;
+        event["floatValue"] = value;
+        event["TelemetryDeck.Device.platform"] = json!("iOS");
+        event["Won"] = json!(true);
+        event
+    };
+    let batch = json!([
+        with("anna", json!("3"), json!(1)),
+        // The same as text.
+        with("ben", json!(3), json!(2.5)),
+        with("anna", json!("<b>"), Value::Null),
+        with("anna", Value::Null, Value::Null),
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+    let page = open(&server, "/breakdown?name=Level.done").await;
+    let expected = [
+        ["3", "2", "50.0%", "2"],
+        ["(not set)", "1", "25.0%", "1"],
+        ["&#60;b&#62;", "1", "25.0%", "1"],
+    ];
+    assert_eq!(broken_down(&page), expected);
+    for (label, value) in [("Average value", "1.75"), ("Lowest", "1"), ("Highest", "2.5")] {
+        let (_, rest) = page.split_once(label).unwrap();
+        assert!(
+            rest.split_once("</dd>").unwrap().0.ends_with(&format!(">{value}")),
+            "{label}"
+        );
+    }
+    let won = open(&server, "/breakdown?name=Level.done&by=Won").await;
+    assert_eq!(broken_down(&won), [["true", "4", "100.0%", "2"]]);
+    let platform = "/breakdown?name=Level.done&by=TelemetryDeck.Device.platform";
+    assert_eq!(
+        broken_down(&open(&server, platform).await),
+        [["iOS", "4", "100.0%", "2"]]
+    );
+}
+
+#[tokio::test]
+async fn breakdown_sums_up_rare_values() {
+    let server = server();
+    let batch: Vec<_> = (0..25)
+        .flat_map(|level| {
+            let mut event = played("anna", &format!("S{level}"), Duration::ZERO);
+            event["Level.number"] = json!(level);
+            // The first ones are more frequent.
+            vec![event; if level < 20 { 2 } else { 1 }]
+        })
+        .collect();
+    ingest(&server, "/v3/com.example/", &json!(batch)).await;
+    let page = open(&server, "/breakdown?name=Level.done&by=Level.number").await;
+    let rows = broken_down(&page);
+    assert_eq!(rows.len(), 21);
+    assert_eq!(rows[20], ["5 other values", "5", "11.1%", "–"]);
+}
+
+#[tokio::test]
+async fn live_events_with_one_name() {
+    let server = server();
+    let mut unnamed = event("A");
+    unnamed["type"] = Value::Null;
+    let batch = json!([event("A"), event("B"), event("A"), unnamed]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+    for (path, expected) in [
+        ("/live?name=A", 2),
+        ("/live?name=A&app=ABC&mode=test", 2),
+        ("/live?name=A&app=OTHER", 0),
+        ("/live?name=A&mode=production", 0),
+        ("/live?name=", 1),
+        ("/live", 4),
+        ("/rows?after=1&name=A", 1),
+        ("/rows?after=1", 3),
+    ] {
+        assert_eq!(count(&open(&server, path).await), expected, "{path}");
+    }
+    assert!(open(&server, "/rows?after=1&name=A").await.contains("&#38;name=A"));
+}
+
 #[tokio::test]
 async fn new_app_gets_keys_and_can_send_events() {
     let server = server();

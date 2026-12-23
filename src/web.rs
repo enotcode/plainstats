@@ -11,6 +11,7 @@ use time::{OffsetDateTime, macros::format_description};
 use crate::{
     App,
     db::{Filter, RegisteredApp, StoredEvent},
+    event::is_valid_name,
 };
 
 const ROW_LIMIT: u32 = 200;
@@ -65,6 +66,8 @@ pub struct Parameters {
     app: String,
     mode: String,
     after: i64,
+    /// Empty for events without a name.
+    name: Option<String>,
 }
 
 impl Parameters {
@@ -76,7 +79,21 @@ impl Parameters {
                 "production" => Some(false),
                 _ => None,
             },
+            name: self
+                .name()
+                .map(|name| Some(name.to_owned()).filter(|name| !name.is_empty())),
         }
+    }
+
+    fn name(&self) -> Option<&str> {
+        self.name
+            .as_deref()
+            .filter(|name| name.is_empty() || is_valid_name(name))
+    }
+
+    /// The part of a link that keeps the name.
+    fn name_filter(&self) -> String {
+        self.name().map(|name| format!("&name={name}")).unwrap_or_default()
     }
 }
 
@@ -131,11 +148,13 @@ struct LivePage {
     app_with_keys: String,
     apps: Vec<RegisteredApp>,
     app: String,
+    only_name: String,
     /// "test", "production" or empty for both.
     mode: &'static str,
     after: i64,
     /// The rows arrived while the page was open.
     is_new: bool,
+    name_filter: String,
     rows: Vec<RowView>,
 }
 
@@ -146,7 +165,7 @@ impl LivePage {
 
     /// The rest of a link that changes the app.
     fn other_filters(&self) -> String {
-        format!("&mode={}", self.mode)
+        format!("&mode={}{}", self.mode, self.name_filter)
     }
 }
 
@@ -158,6 +177,7 @@ struct RowsPart {
     after: i64,
     /// The rows arrived while the page was open.
     is_new: bool,
+    name_filter: String,
     rows: Vec<RowView>,
 }
 
@@ -168,6 +188,11 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
         .read(move |database| Ok((database.apps()?, database.latest(&filter, 0, ROW_LIMIT)?)))
         .await;
     respond(result.map(|(apps, events)| LivePage {
+        name_filter: parameters.name_filter(),
+        only_name: match parameters.name() {
+            Some(name) if !name.is_empty() => name.to_owned(),
+            _ => NO_NAME.into(),
+        },
         has_events: has_events(&apps, &parameters.app),
         app_with_keys: app_with_keys(&apps, &parameters.app),
         apps,
@@ -191,6 +216,7 @@ pub async fn rows(State(app): State<App>, Query(parameters): Query<Parameters>) 
         .read(move |database| database.latest(&filter, after, ROW_LIMIT))
         .await;
     respond(result.map(|events| RowsPart {
+        name_filter: parameters.name_filter(),
         app: parameters.app,
         mode: parameters.mode,
         after: events.first().map_or(after, |event| event.id),
@@ -224,6 +250,13 @@ pub async fn apps_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../assets/apps.js"),
+    )
+}
+
+pub async fn event_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../assets/event.js"),
     )
 }
 

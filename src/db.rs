@@ -98,6 +98,8 @@ pub struct StoredEvent {
 pub struct Filter {
     pub app_id: Option<String>,
     pub is_test: Option<bool>,
+    /// The inner `None` stands for events without a name.
+    pub name: Option<Option<String>>,
 }
 
 /// Which events to count.
@@ -122,6 +124,30 @@ pub struct EventCounts {
     pub name: Option<String>,
     pub count: i64,
     pub players: i64,
+}
+
+/// The events with the same value of a parameter.
+pub struct ValueCounts {
+    /// `None` if the events do not have the parameter.
+    pub value: Option<String>,
+    pub count: i64,
+    pub players: i64,
+}
+
+/// The number that an event can have besides its parameters.
+pub struct NumberSummary {
+    pub average: f64,
+    pub least: f64,
+    pub greatest: f64,
+}
+
+pub struct Breakdown {
+    /// The most frequent first.
+    pub values: Vec<ValueCounts>,
+    /// How many less frequent values were left out, and their events.
+    pub other_values: i64,
+    pub other_count: i64,
+    pub number: Option<NumberSummary>,
 }
 
 impl Database {
@@ -275,26 +301,49 @@ fn app_ids(range: &Range) -> String {
 impl Snapshot<'_> {
     /// Events stored after the one with the given ID, the newest first.
     pub fn latest(&self, filter: &Filter, after: i64, limit: u32) -> rusqlite::Result<Vec<StoredEvent>> {
+        let by_name = match &filter.name {
+            None => "?5 IS NULL",
+            // Only a few events are new.
+            Some(_) if after > 0 => "events.name IS ?5",
+            // Found in the index: events with this name may be rare, and the table is large.
+            Some(_) => {
+                "events.id IN (
+                    SELECT id FROM events
+                    WHERE app_id IN (SELECT id FROM apps WHERE ?2 IS NULL OR id = ?2)
+                      AND is_test IN (ifnull(?3, 0), ifnull(?3, 1)) AND name IS ?5
+                    ORDER BY received_at DESC LIMIT ?4)"
+            }
+        };
         self.transaction
-            .prepare_cached(
+            .prepare_cached(&format!(
                 "SELECT events.id, apps.name, user, session, events.name, received_at, is_test, value, parameters
                  FROM events JOIN apps ON apps.id = app_id
                  WHERE events.id > ?1 AND (?2 IS NULL OR app_id = ?2) AND (?3 IS NULL OR is_test = ?3)
-                 ORDER BY events.id DESC LIMIT ?4",
+                   AND {by_name}
+                 ORDER BY events.id DESC LIMIT ?4"
+            ))?
+            .query_map(
+                params![
+                    after,
+                    filter.app_id,
+                    filter.is_test,
+                    limit,
+                    filter.name.clone().flatten()
+                ],
+                |row: &Row| {
+                    Ok(StoredEvent {
+                        id: row.get(0)?,
+                        app: row.get(1)?,
+                        user: row.get(2)?,
+                        session: row.get(3)?,
+                        name: row.get(4)?,
+                        received_at: row.get(5)?,
+                        is_test: row.get(6)?,
+                        value: row.get(7)?,
+                        parameters: row.get(8)?,
+                    })
+                },
             )?
-            .query_map(params![after, filter.app_id, filter.is_test, limit], |row: &Row| {
-                Ok(StoredEvent {
-                    id: row.get(0)?,
-                    app: row.get(1)?,
-                    user: row.get(2)?,
-                    session: row.get(3)?,
-                    name: row.get(4)?,
-                    received_at: row.get(5)?,
-                    is_test: row.get(6)?,
-                    value: row.get(7)?,
-                    parameters: row.get(8)?,
-                })
-            })?
             .collect()
     }
 
@@ -361,6 +410,99 @@ impl Snapshot<'_> {
                 })
             })?
             .collect()
+    }
+
+    /// How often an event was sent, and by how many players.
+    pub fn event_total(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<[i64; 2]> {
+        self.transaction
+            .prepare_cached(&format!(
+                "SELECT count(*), count(DISTINCT user) FROM events WHERE {IN_RANGE} AND name IS ?5"
+            ))?
+            .query_row(
+                params![app_ids(range), range.is_test, range.from, range.to, name],
+                |row| Ok([row.get(0)?, row.get(1)?]),
+            )
+    }
+
+    /// The same per day in UTC, as days since 1970. Days without events are left out.
+    pub fn event_daily(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<Vec<(i64, [i64; 2])>> {
+        self.transaction
+            .prepare_cached(&format!(
+                "SELECT received_at / {DAY} AS day, count(*), count(DISTINCT user) FROM events
+                 WHERE {IN_RANGE} AND name IS ?5 GROUP BY day"
+            ))?
+            .query_map(
+                params![app_ids(range), range.is_test, range.from, range.to, name],
+                |row| Ok((row.get(0)?, [row.get(1)?, row.get(2)?])),
+            )?
+            .collect()
+    }
+
+    /// The names of the parameters that the newest events with this name have.
+    pub fn parameters(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<Vec<String>> {
+        self.transaction
+            .prepare_cached(&format!(
+                "SELECT DISTINCT key FROM events, json_each(parameters) WHERE events.id IN (
+                    SELECT id FROM events WHERE {IN_RANGE} AND name IS ?5 ORDER BY received_at DESC LIMIT 1000
+                 ) ORDER BY key COLLATE NOCASE"
+            ))?
+            .query_map(
+                params![app_ids(range), range.is_test, range.from, range.to, name],
+                |row| row.get(0),
+            )?
+            .collect()
+    }
+
+    /// Counts the events by the values of a parameter, whose name has to be valid.
+    pub fn breakdown(
+        &self,
+        range: &Range,
+        name: Option<&str>,
+        parameter: &str,
+        limit: usize,
+    ) -> rusqlite::Result<Breakdown> {
+        let path = format!("$.\"{parameter}\"");
+        let mut query = self.transaction.prepare_cached(&format!(
+            // SQLite would turn true and false into 1 and 0.
+            "SELECT CASE json_type(parameters, ?6) WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+                    ELSE CAST(json_extract(parameters, ?6) AS TEXT) END AS text,
+                count(*), count(DISTINCT user), count(value), total(value), min(value), max(value)
+             FROM events WHERE {IN_RANGE} AND name IS ?5
+             GROUP BY text ORDER BY count(*) DESC, text"
+        ))?;
+        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to, name, path])?;
+        let mut breakdown = Breakdown {
+            values: Vec::new(),
+            other_values: 0,
+            other_count: 0,
+            number: None,
+        };
+        let (mut numbers, mut sum, mut least, mut greatest) = (0, 0.0, f64::INFINITY, f64::NEG_INFINITY);
+        while let Some(row) = rows.next()? {
+            let count = row.get(1)?;
+            if breakdown.values.len() < limit {
+                breakdown.values.push(ValueCounts {
+                    value: row.get(0)?,
+                    count,
+                    players: row.get(2)?,
+                });
+            } else {
+                breakdown.other_values += 1;
+                breakdown.other_count += count;
+            }
+            numbers += row.get::<_, i64>(3)?;
+            sum += row.get::<_, f64>(4)?;
+            least = least.min(row.get::<_, Option<f64>>(5)?.unwrap_or(f64::INFINITY));
+            greatest = greatest.max(row.get::<_, Option<f64>>(6)?.unwrap_or(f64::NEG_INFINITY));
+        }
+        if numbers > 0 {
+            breakdown.number = Some(NumberSummary {
+                average: sum / numbers as f64,
+                least,
+                greatest,
+            });
+        }
+        Ok(breakdown)
     }
 
     fn count(&self, range: &Range, group: &str) -> rusqlite::Result<Vec<(i64, Counts)>> {
