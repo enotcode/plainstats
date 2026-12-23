@@ -1,6 +1,6 @@
 use std::env;
 
-use plainstats::{App, Config, config, db, health, router, volume};
+use plainstats::{App, Config, backups, config, db, health, router, volume};
 
 #[tokio::main]
 async fn main() {
@@ -38,6 +38,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Dashboard: http://{}/", listener.local_addr()?);
 
+    tokio::spawn(backups::keep_schedule(app.clone()));
     axum::serve(listener, router(app))
         .with_graceful_shutdown(shutdown())
         .await?;

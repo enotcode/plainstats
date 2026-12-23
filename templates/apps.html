@@ -5,7 +5,8 @@
 {% block nav %}<a class="nav" href="/">Overview</a>
           <a class="nav" href="/events">Events</a>
           <a class="nav" href="/live">Live</a>
-          <a class="nav" href="/apps" aria-current="page">My apps</a>{% endblock %}
+          <a class="nav" href="/apps" aria-current="page">My apps</a>
+          <a class="nav" href="/backups">Backups</a>{% endblock %}
 {% block head %}<script src="{{ crate::assets::url("apps.js") }}" defer></script>{% endblock %}
 {% block content %}
     {% if groups.is_empty() %}

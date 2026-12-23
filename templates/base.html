@@ -12,15 +12,15 @@
 </head>
 <body class="bg-page text-ink">
   <header class="border-b border-line">
-    <div class="mx-auto flex min-h-13.25 max-w-6xl items-stretch gap-2.5 px-4 min-[23rem]:gap-4 sm:gap-10 sm:px-8">
+    <div class="mx-auto flex min-h-13.25 max-w-6xl items-stretch gap-x-10 px-4 max-sm:flex-wrap sm:px-8">
       <a class="flex items-center gap-2.5 font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-accent" href="/">
         <svg class="size-4 fill-accent" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 9h4v6H1zM6 5h4v10H6zM11 1h4v14h-4z"/></svg>
-        <span class="max-sm:sr-only">Plainstats</span>
+        <span>Plainstats</span>
       </a>
-      <nav class="flex gap-2.5 text-sm min-[23rem]:gap-4 sm:gap-7" aria-label="Pages">
+      <nav class="flex text-sm not-has-[a]:hidden max-sm:order-last max-sm:w-full max-sm:justify-between sm:gap-7" aria-label="Pages">
         {% block nav %}{% endblock %}
       </nav>
-      <div class="-mr-2 ml-auto flex items-center">
+      <div class="-mr-2 ml-auto flex items-center max-sm:py-1.5">
         <button type="button" class="icon" data-theme-switch aria-label="Switch between light and dark theme" title="Switch between light and dark theme" hidden>
           <svg class="hidden size-5 fill-none stroke-current in-data-[theme=dark]:block" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.64 5.64l1.06 1.06M17.3 17.3l1.06 1.06M5.64 18.36l1.06-1.06M17.3 6.7l1.06-1.06"/></svg>
           <svg class="hidden size-5 fill-none stroke-current in-data-[theme=light]:block" viewBox="0 0 24 24" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>

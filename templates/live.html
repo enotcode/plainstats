@@ -8,7 +8,8 @@
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}">Events</a>
           <a class="nav" href="/live" aria-current="page">Live</a>
-          <a class="nav" href="/apps">My apps</a>{% endblock %}
+          <a class="nav" href="/apps">My apps</a>
+          <a class="nav" href="/backups">Backups</a>{% endblock %}
 {% block content %}
     <h1 class="sr-only">Live events</h1>
     {% if apps.is_empty() %}

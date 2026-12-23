@@ -30,7 +30,7 @@
 }
 
 @utility nav {
-  @apply -mb-px flex items-center border-b-2 border-transparent py-4 text-muted hover:text-ink aria-[current=page]:border-accent aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-accent;
+  @apply -mb-px flex items-center border-b-2 border-transparent py-2.5 sm:py-4 text-muted hover:text-ink aria-[current=page]:border-accent aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-accent;
 }
 
 @utility tab {
@@ -62,20 +62,24 @@
     @apply translate-y-0.5 rotate-225;
   }
 
-  & > div {
+  & > div,
+  & > form {
     @apply absolute top-full left-0 z-10 mt-2 max-h-80 w-max max-w-[calc(100vw-2rem)] min-w-full overflow-y-auto rounded-lg border border-line bg-raised p-1 text-sm font-normal tracking-normal shadow-lg;
   }
 
-  & a {
-    @apply flex items-center justify-between gap-6 rounded px-3 py-2 wrap-anywhere hover:bg-line focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent;
+  & a,
+  & button {
+    @apply flex w-full cursor-pointer items-center justify-between gap-6 rounded px-3 py-2 wrap-anywhere hover:bg-line focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent;
   }
 
-  & a[aria-current] {
+  & a[aria-current],
+  & button[aria-current] {
     @apply font-semibold;
   }
 
   /* A check mark, so the choice does not depend on the weight alone. */
-  & a[aria-current]::after {
+  & a[aria-current]::after,
+  & button[aria-current]::after {
     @apply mr-0.5 h-3 w-1.5 shrink-0 -translate-y-0.5 rotate-45 border-r-2 border-b-2 border-accent content-[""];
   }
 }

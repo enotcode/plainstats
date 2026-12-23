@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Backups{% endblock %}
+{% block nav %}<a class="nav" href="/">Overview</a>
+          <a class="nav" href="/events">Events</a>
+          <a class="nav" href="/live">Live</a>
+          <a class="nav" href="/apps">My apps</a>
+          <a class="nav" href="/backups" aria-current="page">Backups</a>{% endblock %}
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+  <script src="{{ crate::assets::url("filters.js") }}" defer></script>
+  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
+{% block content %}
+    <div class="flex items-center justify-between gap-4">
+      <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Backups</h1>
+      <form method="post" action="/backups"><button class="button">Back up now</button></form>
+    </div>
+    <div class="mt-8 flex flex-wrap items-baseline gap-x-2 gap-y-2 text-lg font-semibold tracking-tight" role="group" aria-label="Schedule">Back up
+      <details class="menu" name="filter">
+        <summary aria-label="Schedule: {{ self.schedule() }}">{{ self.schedule() }}</summary>
+        <form method="post" action="/backups/settings">
+          {% for (days, label) in SCHEDULES %}<button name="schedule" value="{{ days }}"{% if days == settings.schedule %} aria-current="true"{% endif %}>{{ label }}</button>
+          {% endfor %}
+        </form>
+      </details>
+      <span>and keep the last</span>
+      <details class="menu" name="filter">
+        <summary aria-label="Kept backups: {{ settings.keep }}">{{ settings.keep }}</summary>
+        <form method="post" action="/backups/settings">
+          {% for keep in KEEP %}<button name="keep" value="{{ keep }}"{% if keep == settings.keep %} aria-current="true"{% endif %}>{{ keep }}</button>
+          {% endfor %}
+        </form>
+      </details>
+    </div>
+    <p class="mt-3 max-w-prose text-sm text-muted">Backups by hand are counted separately. Older ones are deleted when the next one is ready.</p>
+    {{ list|safe }}
+{% endblock %}

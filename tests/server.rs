@@ -943,6 +943,60 @@ async fn health_check_needs_no_login() {
     assert!(check().await.is_err(), "nothing listens there anymore");
 }
 
+#[tokio::test]
+async fn backups_can_be_made_and_downloaded() {
+    // In a directory of its own, because the backups are next to the database.
+    let directory = format!("{}.directory", new_database());
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    let path = format!("{directory}/plainstats.db");
+    let server = router(App::new(config(&path, "secret")).unwrap());
+
+    let page = open(&server, "/backups").await;
+    assert!(page.contains("every day</summary>") && page.contains(">7</summary>"));
+    assert_eq!(page.matches(" data-backup>").count(), 0);
+
+    let (status, to) = post(&server, "/backups", "").await;
+    assert_eq!((status, to.as_str()), (StatusCode::SEE_OTHER, "/backups"));
+    // It may still be running.
+    let mut list = open(&server, "/backups/list").await;
+    while list.contains("is being made") {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        list = open(&server, "/backups/list").await;
+    }
+    assert_eq!(list.matches(" data-backup>").count(), 1, "{list}");
+    let (_, link) = list.split_once("href=\"").unwrap();
+    let link = link.split_once('"').unwrap().0;
+
+    let get = async |path: &str, cookie: &str| {
+        let request = Request::get(path)
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = server.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        (status, to_bytes(response.into_body(), usize::MAX).await.unwrap())
+    };
+    let cookie = cookie(&server).await;
+    let (status, file) = get(link, &cookie).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(file.starts_with(b"SQLite format 3"));
+    assert_eq!(get(link, "").await.0, StatusCode::SEE_OTHER, "needs a login");
+    for other in ["..%2Fplainstats.db", "plainstats.db", "plainstats-2020-01-01-000000.db"] {
+        let path = format!("/backups/{other}");
+        assert_eq!(get(&path, &cookie).await.0, StatusCode::NOT_FOUND, "{other}");
+    }
+
+    post(&server, "/backups/settings", "schedule=0").await;
+    post(&server, "/backups/settings", "keep=3").await;
+    let page = open(&server, "/backups").await;
+    assert!(page.contains("only by hand</summary>") && page.contains(">3</summary>"));
+    for wrong in ["schedule=2", "keep=0", "keep=1000"] {
+        let (status, _) = post(&server, "/backups/settings", wrong).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{wrong}");
+    }
+}
+
 #[test]
 fn backup_has_everything_that_is_stored() {
     let path = new_database();

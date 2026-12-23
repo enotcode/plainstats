@@ -6,6 +6,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Added
 
+- Backups: Plainstats makes one every day and keeps the last 7. On the new page, you can change or turn off the schedule, make one at once, and download them.
 - A health check: Docker and hosting panels can see whether the server works. It is available at `/health` too, for example for a monitoring service.
 
 ## [0.1.2]

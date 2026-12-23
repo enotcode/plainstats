@@ -3,6 +3,7 @@
 pub mod app_form;
 pub mod apps;
 pub mod assets;
+pub mod backups;
 pub mod config;
 pub mod db;
 pub mod event;
@@ -45,6 +46,7 @@ pub struct App {
     readers: Arc<Semaphore>,
     /// Held while an icon is fetched.
     icons: Arc<tokio::sync::Mutex<()>>,
+    backups: Arc<Mutex<backups::Progress>>,
 }
 
 impl App {
@@ -56,6 +58,7 @@ impl App {
             database: Arc::new(Mutex::new(database)),
             readers: Arc::new(Semaphore::new(MAX_READERS)),
             icons: Arc::default(),
+            backups: Arc::default(),
         })
     }
 
@@ -127,6 +130,10 @@ pub fn router(app: App) -> Router {
         .route("/apps/{id}", get(apps::show).post(apps::update))
         .route("/apps/{id}/icon", get(icons::icon))
         .route("/apps/{id}/delete", post(apps::delete))
+        .route("/backups", get(backups::page).post(backups::create_now))
+        .route("/backups/list", get(backups::list_only))
+        .route("/backups/settings", post(backups::update))
+        .route("/backups/{name}", get(backups::download))
         .layer(middleware::from_fn_with_state(app.clone(), login::protect))
         .route("/health", get(health::show))
         .route("/login", get(login::show).post(login::log_in))

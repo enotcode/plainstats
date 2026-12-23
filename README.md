@@ -52,16 +52,18 @@ Update with `git pull` and the same command. The database is in the volume `plai
 
 ### Backups
 
-Make one before every update. The server can keep running:
+Plainstats makes a backup every day and keeps the last 7. Under **Backups**, you can change that or turn it off, make one at once, and download them. They are in the directory `backups` next to the database, so each one needs as much space as the database. If the disk is too full, the page says so.
+
+This protects from mistakes and failed updates, but not from losing the server or its volume: keep a downloaded one on a different computer.
+
+From the command line, `plainstats backup <file>` makes one too. With Compose:
 
 ```sh
 docker compose exec plainstats /plainstats backup /data/backup.db
 docker compose cp plainstats:/data/backup.db .
 ```
 
-Without Compose, use `docker exec` and `docker cp` with the name of the container. The copy in the volume is replaced by the next one. Keep the other one on a different computer.
-
-To restore it, stop the server and put the copy in the place of the database:
+To restore one, stop the server and put it in the place of the database, here with the name `backup.db`:
 
 ```sh
 docker compose stop plainstats

@@ -255,6 +255,14 @@ impl Database {
             .query_row([], |_| Ok(()))
     }
 
+    pub fn save_setting(&mut self, key: &str, value: &str) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",
+            [key, value],
+        )?;
+        Ok(())
+    }
+
     pub fn has_session(&self, hash: &[u8], now: i64) -> rusqlite::Result<bool> {
         self.connection
             .prepare_cached("SELECT EXISTS (SELECT 1 FROM sessions WHERE hash = ?1 AND expires_at > ?2)")?
@@ -457,6 +465,14 @@ impl Snapshot<'_> {
                 })
             })?
             .collect()
+    }
+
+    /// `None` if it was never changed.
+    pub fn setting(&self, key: &str) -> rusqlite::Result<Option<String>> {
+        self.transaction
+            .prepare_cached("SELECT value FROM settings WHERE key = ?1")?
+            .query_row([key], |row| row.get(0))
+            .optional()
     }
 
     /// `None` if there is no such app.

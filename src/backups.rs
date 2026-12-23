@@ -1,0 +1,461 @@
+//! Copies of the database next to it, made on a schedule or by hand.
+
+use std::{
+    fs, io,
+    path::{Path as FilePath, PathBuf},
+    sync::MutexGuard,
+    time::Duration,
+};
+
+use askama::Template;
+use axum::{
+    Form,
+    extract::{Path, Request, State},
+    http::{HeaderValue, StatusCode, header},
+    response::{IntoResponse, Redirect, Response},
+};
+use serde::Deserialize;
+use time::{OffsetDateTime, PrimitiveDateTime, format_description::BorrowedFormatItem, macros::format_description};
+use tower_http::services::ServeFile;
+
+use crate::{
+    App, blocking_result,
+    db::{self, DAY},
+    web::{now, respond},
+};
+
+/// In days, with 0 for never.
+const SCHEDULES: [(i64, &str); 4] = [
+    (1, "every day"),
+    (7, "every week"),
+    (30, "every 30 days"),
+    (0, "only by hand"),
+];
+const DEFAULT_SCHEDULE: i64 = 1;
+/// How many copies to keep.
+const KEEP: [usize; 5] = [1, 3, 7, 14, 30];
+const DEFAULT_KEEP: usize = 7;
+
+const CHECK_EVERY: Duration = Duration::from_secs(60);
+const RETRY_AFTER: i64 = DAY / 24;
+
+const NAME_TIME: &[BorrowedFormatItem] = format_description!("[year]-[month]-[day]-[hour][minute][second]");
+const UNFINISHED: &str = ".unfinished";
+
+/// What is known until the server stops. Everything else is read from the directory.
+#[derive(Default)]
+pub struct Progress {
+    is_running: bool,
+    /// Why the last one failed, and when.
+    failure: Option<(String, i64)>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Settings {
+    schedule: i64,
+    keep: usize,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct Backup {
+    /// Milliseconds since 1970.
+    time: i64,
+    is_manual: bool,
+}
+
+impl Backup {
+    fn name(&self) -> String {
+        let time = OffsetDateTime::from_unix_timestamp(self.time / 1000).unwrap_or(OffsetDateTime::UNIX_EPOCH);
+        let time = time.format(NAME_TIME).unwrap_or_default();
+        let kind = if self.is_manual { "-manual" } else { "" };
+        format!("plainstats-{time}{kind}.db")
+    }
+
+    /// `None` for all files that are not backups. They are never listed, sent or deleted.
+    fn from_name(name: &str) -> Option<Self> {
+        let rest = name.strip_prefix("plainstats-")?.strip_suffix(".db")?;
+        let (time, is_manual) = match rest.strip_suffix("-manual") {
+            Some(time) => (time, true),
+            None => (rest, false),
+        };
+        let time = PrimitiveDateTime::parse(time, NAME_TIME).ok()?;
+        let backup = Self {
+            time: time.assume_utc().unix_timestamp() * 1000,
+            is_manual,
+        };
+        (backup.name() == name).then_some(backup)
+    }
+}
+
+fn directory(database: &str) -> PathBuf {
+    FilePath::new(database).with_file_name("backups")
+}
+
+/// The newest first, with their sizes in bytes.
+fn list(directory: &FilePath) -> io::Result<Vec<(Backup, u64)>> {
+    let files = match fs::read_dir(directory) {
+        Ok(files) => files,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut backups = Vec::new();
+    for file in files {
+        let file = file?;
+        if let Some(backup) = file.file_name().to_str().and_then(Backup::from_name) {
+            backups.push((backup, file.metadata()?.len()));
+        }
+    }
+    backups.sort_by_key(|(backup, _)| std::cmp::Reverse(backup.time));
+    Ok(backups)
+}
+
+/// Makes a backup, then deletes the oldest ones of its kind. Manual ones do not replace those of the schedule.
+fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
+    let directory = directory(database);
+    let failed = |error: io::Error| format!("{}: {error}", directory.display());
+    fs::create_dir_all(&directory).map_err(failed)?;
+    // Left behind if the server was stopped during a backup.
+    for file in fs::read_dir(&directory).map_err(failed)? {
+        let file = file.map_err(failed)?;
+        let name = file.file_name();
+        let name = name.to_str().and_then(|name| name.strip_suffix(UNFINISHED));
+        if name.and_then(Backup::from_name).is_some() {
+            fs::remove_file(file.path()).map_err(failed)?;
+        }
+    }
+
+    let size = |path: &str| fs::metadata(path).map_or(0, |file| file.len());
+    let needed = size(database) + size(&format!("{database}-wal"));
+    let disk = rustix::fs::statvfs(&directory).map_err(|error| failed(error.into()))?;
+    // As much again stays free: with a full disk, no events could be stored.
+    if disk.f_bavail * disk.f_frsize < needed * 2 {
+        return Err(format!(
+            "there is not enough space on the disk. A backup needs {}, and the same again has to stay free.",
+            format_size(needed)
+        ));
+    }
+    let target = directory.join(backup.name());
+    let target = target.to_str().ok_or("the path of the database is not valid text")?;
+    db::back_up(database, target).map_err(|error| error.to_string())?;
+
+    let same_kind = list(&directory).map_err(failed)?.into_iter();
+    let same_kind = same_kind.filter(|(other, _)| other.is_manual == backup.is_manual);
+    for (old, _) in same_kind.skip(keep) {
+        fs::remove_file(directory.join(old.name())).map_err(failed)?;
+    }
+    Ok(())
+}
+
+/// When the next one is made, or `None` if there is no schedule.
+fn next(settings: Settings, backups: &[(Backup, u64)], failed_at: Option<i64>, now: i64) -> Option<i64> {
+    if settings.schedule == 0 {
+        return None;
+    }
+    let last = backups.iter().find(|(backup, _)| !backup.is_manual);
+    let next = last.map_or(now, |(backup, _)| backup.time + settings.schedule * DAY);
+    Some(next.max(failed_at.map_or(0, |time| time + RETRY_AFTER)))
+}
+
+fn progress(app: &App) -> MutexGuard<'_, Progress> {
+    app.backups.lock().unwrap_or_else(|error| error.into_inner())
+}
+
+async fn settings(app: &App) -> Result<Settings, String> {
+    let (schedule, keep) = app
+        .read(|database| Ok((database.setting("backup_schedule")?, database.setting("backup_keep")?)))
+        .await?;
+    Ok(Settings {
+        schedule: schedule.and_then(|days| days.parse().ok()).unwrap_or(DEFAULT_SCHEDULE),
+        keep: keep.and_then(|keep| keep.parse().ok()).unwrap_or(DEFAULT_KEEP),
+    })
+}
+
+async fn listed(app: &App) -> Result<Vec<(Backup, u64)>, String> {
+    let directory = directory(&app.config.database);
+    blocking_result(move || list(&directory).map_err(|error| format!("{}: {error}", directory.display()))).await
+}
+
+/// Only one at a time. Does nothing if one is being made.
+async fn run(app: App, is_manual: bool) {
+    {
+        let mut progress = progress(&app);
+        if progress.is_running {
+            return;
+        }
+        progress.is_running = true;
+    }
+    let result = match settings(&app).await {
+        Ok(settings) => {
+            let config = app.config.clone();
+            let backup = Backup { time: now(), is_manual };
+            blocking_result(move || create(&config.database, &backup, settings.keep)).await
+        }
+        Err(error) => Err(error),
+    };
+    if let Err(error) = &result {
+        eprintln!("The backup failed: {error}");
+    }
+    let mut progress = progress(&app);
+    progress.is_running = false;
+    progress.failure = result.err().map(|error| (error, now()));
+}
+
+/// Makes the backups that are due, as long as the server runs.
+pub async fn keep_schedule(app: App) {
+    let mut interval = tokio::time::interval(CHECK_EVERY);
+    loop {
+        interval.tick().await;
+        let failed_at = progress(&app).failure.as_ref().map(|(_, time)| *time);
+        match (settings(&app).await, listed(&app).await) {
+            (Ok(settings), Ok(backups)) => {
+                if next(settings, &backups, failed_at, now()).is_some_and(|next| next <= now()) {
+                    run(app.clone(), false).await;
+                }
+            }
+            (Err(error), _) | (_, Err(error)) => eprintln!("Checking for backups failed: {error}"),
+        }
+    }
+}
+
+struct BackupView {
+    name: String,
+    time: String,
+    is_manual: bool,
+    size: String,
+}
+
+#[derive(Template)]
+#[template(path = "backups_list.html")]
+struct ListPart {
+    is_running: bool,
+    error: String,
+    /// Empty if there is no schedule.
+    next: String,
+    total: String,
+    rows: Vec<BackupView>,
+}
+
+#[derive(Template)]
+#[template(path = "backups.html")]
+struct BackupsPage {
+    settings: Settings,
+    list: ListPart,
+}
+
+impl BackupsPage {
+    fn schedule(&self) -> &str {
+        let selected = SCHEDULES.iter().find(|(days, _)| *days == self.settings.schedule);
+        selected.map_or("", |(_, label)| label)
+    }
+}
+
+async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
+    let (is_running, failure) = {
+        let progress = progress(app);
+        (progress.is_running, progress.failure.clone())
+    };
+    let backups = listed(app).await?;
+    let next = next(settings, &backups, failure.as_ref().map(|(_, time)| *time), now());
+    Ok(ListPart {
+        is_running,
+        error: failure.map(|(error, _)| error).unwrap_or_default(),
+        next: match next {
+            Some(next) if next <= now() => "within a minute".into(),
+            Some(next) => format!("on {} UTC", format_time(next)),
+            None => String::new(),
+        },
+        total: format_size(backups.iter().map(|(_, size)| size).sum()),
+        rows: backups
+            .into_iter()
+            .map(|(backup, size)| BackupView {
+                name: backup.name(),
+                time: format_time(backup.time),
+                is_manual: backup.is_manual,
+                size: format_size(size),
+            })
+            .collect(),
+    })
+}
+
+pub async fn page(State(app): State<App>) -> Response {
+    let page = async {
+        let settings = settings(&app).await?;
+        let list = list_part(&app, settings).await?;
+        Ok(BackupsPage { settings, list })
+    };
+    respond(page.await)
+}
+
+/// The part of the page that changes while a backup is made.
+pub async fn list_only(State(app): State<App>) -> Response {
+    let list = async { list_part(&app, settings(&app).await?).await };
+    respond(list.await)
+}
+
+/// Does not wait for the backup: with a large database, it takes longer than browsers and proxies wait.
+pub async fn create_now(State(app): State<App>) -> Response {
+    let running = tokio::spawn(run(app, true));
+    // A small one is ready when the page is shown.
+    let _ = tokio::time::timeout(Duration::from_millis(500), running).await;
+    Redirect::to("/backups").into_response()
+}
+
+/// Only what is changed.
+#[derive(Deserialize)]
+pub struct Changes {
+    schedule: Option<i64>,
+    keep: Option<usize>,
+}
+
+pub async fn update(State(app): State<App>, Form(changes): Form<Changes>) -> Response {
+    let is_valid = changes
+        .schedule
+        .is_none_or(|days| SCHEDULES.iter().any(|(schedule, _)| *schedule == days))
+        && changes.keep.is_none_or(|keep| KEEP.contains(&keep));
+    if !is_valid {
+        return (StatusCode::UNPROCESSABLE_ENTITY, "There is no such choice").into_response();
+    }
+    let result = app
+        .write(move |database| {
+            if let Some(schedule) = changes.schedule {
+                database.save_setting("backup_schedule", &schedule.to_string())?;
+            }
+            if let Some(keep) = changes.keep {
+                database.save_setting("backup_keep", &keep.to_string())?;
+            }
+            Ok(())
+        })
+        .await;
+    match result {
+        Ok(()) => Redirect::to("/backups").into_response(),
+        Err(error) => {
+            eprintln!("Changing the backups failed: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+pub async fn download(State(app): State<App>, Path(name): Path<String>, request: Request) -> Response {
+    let not_found = || (StatusCode::NOT_FOUND, "This backup does not exist anymore").into_response();
+    // Checked, so the path cannot lead to other files.
+    let Some(backup) = Backup::from_name(&name) else {
+        return not_found();
+    };
+    let path = directory(&app.config.database).join(backup.name());
+    let Ok(response) = ServeFile::new(path).try_call(request).await else {
+        return not_found();
+    };
+    if response.status() == StatusCode::NOT_FOUND {
+        return not_found();
+    }
+    let mut response = response.into_response();
+    let headers = response.headers_mut();
+    if let Ok(value) = HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+        headers.insert(header::CONTENT_DISPOSITION, value);
+    }
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// In UTC.
+fn format_time(time: i64) -> String {
+    let format = format_description!("[month repr:short] [day padding:none], [year], [hour]:[minute]");
+    OffsetDateTime::from_unix_timestamp(time / 1000)
+        .ok()
+        .and_then(|time| time.format(&format).ok())
+        .unwrap_or_default()
+}
+
+fn format_size(bytes: u64) -> String {
+    let kilobytes = bytes as f64 / 1000.0;
+    match kilobytes {
+        ..1000.0 => format!("{} KB", kilobytes.ceil()),
+        ..1_000_000.0 => format!("{:.1} MB", kilobytes / 1000.0),
+        _ => format!("{:.1} GB", kilobytes / 1_000_000.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const DAILY: Settings = Settings { schedule: 1, keep: 2 };
+
+    fn backup(time: i64, is_manual: bool) -> Backup {
+        Backup { time, is_manual }
+    }
+
+    #[test]
+    fn names_are_recognized() {
+        let time = 1_798_081_445_000;
+        for (backup, name) in [
+            (backup(time, false), "plainstats-2026-12-24-030405.db"),
+            (backup(time, true), "plainstats-2026-12-24-030405-manual.db"),
+        ] {
+            assert_eq!(backup.name(), name);
+            assert_eq!(Backup::from_name(name), Some(backup));
+        }
+        for name in [
+            "plainstats.db",
+            "plainstats-2026-12-24-030405.db.unfinished",
+            "plainstats-2026-13-24-030405.db",
+            "../plainstats-2026-12-24-030405.db",
+            "plainstats-notes.db",
+        ] {
+            assert_eq!(Backup::from_name(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn next_backup_follows_the_schedule() {
+        let now = 100 * DAY;
+        let list = |backups: &[Backup]| -> Vec<_> { backups.iter().map(|backup| (backup.clone(), 0)).collect() };
+        assert_eq!(next(DAILY, &[], None, now), Some(now), "the first one is made at once");
+        let backups = list(&[backup(now - 5, true), backup(now - 10, false), backup(now - DAY, false)]);
+        assert_eq!(
+            next(DAILY, &backups, None, now),
+            Some(now - 10 + DAY),
+            "manual ones do not count"
+        );
+        assert_eq!(next(DAILY, &[], Some(now - 1), now), Some(now - 1 + RETRY_AFTER));
+        let never = Settings { schedule: 0, ..DAILY };
+        assert_eq!(next(never, &backups, None, now), None);
+    }
+
+    #[test]
+    fn only_old_backups_of_the_same_kind_are_deleted() {
+        let place = std::env::temp_dir().join(format!("plainstats-backups-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&place);
+        fs::create_dir_all(place.join("backups")).unwrap();
+        let database = place.join("plainstats.db").to_str().unwrap().to_owned();
+        let _open = db::Database::open(&database).unwrap();
+        fs::write(place.join("backups/notes.db"), "mine").unwrap();
+        fs::write(place.join("backups").join(backup(DAY, false).name() + UNFINISHED), "").unwrap();
+
+        create(&database, &backup(DAY, true), 2).unwrap();
+        for day in 1..=4 {
+            create(&database, &backup(day * DAY, false), 2).unwrap();
+        }
+        let left: Vec<_> = list(&place.join("backups")).unwrap();
+        let left: Vec<_> = left.into_iter().map(|(backup, _)| backup).collect();
+        let files = fs::read_dir(place.join("backups")).unwrap().count();
+        fs::remove_dir_all(&place).unwrap();
+        assert_eq!(
+            left,
+            [backup(4 * DAY, false), backup(3 * DAY, false), backup(DAY, true)]
+        );
+        assert_eq!(files, 4, "other files are kept, unfinished backups are not");
+    }
+
+    #[test]
+    fn sizes_are_readable() {
+        for (bytes, expected) in [
+            (1, "1 KB"),
+            (131_072, "132 KB"),
+            (2_500_000, "2.5 MB"),
+            (3_501_000_000, "3.5 GB"),
+        ] {
+            assert_eq!(format_size(bytes), expected);
+        }
+    }
+}
