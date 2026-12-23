@@ -1,0 +1,12 @@
+{% extends "base.html" %}
+{% block title %}Not found{% endblock %}
+{% block nav %}<a class="nav" href="/">Overview</a>
+          <a class="nav" href="/events">Events</a>
+          <a class="nav" href="/live">Live</a>
+          <a class="nav" href="/apps">My apps</a>
+          <a class="nav" href="/backups">Backups</a>{% endblock %}
+{% block content %}
+    <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">{{ message }}</h1>
+    <p class="mt-3 max-w-prose text-muted">It may have been deleted, or the address is wrong.</p>
+    <a class="button mt-6" href="{{ link }}">{{ label }}</a>
+{% endblock %}

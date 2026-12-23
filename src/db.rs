@@ -56,6 +56,8 @@ const SCHEMA: &str = "
     ) STRICT;
     -- Has every column the overview counts, so SQLite does not read the much larger table.
     CREATE INDEX IF NOT EXISTS events_for_counts ON events (app_id, is_test, received_at, name, user, session);
+    -- SQLite appends the ID, so the latest events of an app are next to each other.
+    CREATE INDEX IF NOT EXISTS events_for_live ON events (app_id, is_test);
     DROP INDEX IF EXISTS events_by_app;
     -- Older versions accepted events without knowing their apps.
     INSERT INTO apps (id, namespace, name, store_url)
@@ -102,7 +104,6 @@ pub struct RegisteredApp {
 }
 
 pub struct StoredEvent {
-    pub id: i64,
     pub app: String,
     pub user: String,
     pub session: Option<String>,
@@ -382,6 +383,42 @@ fn app_ids(range: &Range) -> String {
 }
 
 impl Snapshot<'_> {
+    /// Of all events, or 0.
+    pub fn newest_id(&self) -> rusqlite::Result<i64> {
+        self.transaction
+            .prepare_cached("SELECT ifnull(max(id), 0) FROM events")?
+            .query_row([], |row| row.get(0))
+    }
+
+    /// Found in an index, for each app and mode on its own: only then they are in the right order there.
+    fn latest_ids(&self, filter: &Filter, limit: u32) -> rusqlite::Result<Vec<i64>> {
+        let apps = match &filter.app_id {
+            Some(id) => vec![id.clone()],
+            None => self.apps()?.into_iter().map(|app| app.id).collect(),
+        };
+        let modes = filter.is_test.map_or(vec![false, true], |mode| vec![mode]);
+        let (index, by_name) = match filter.name {
+            Some(_) => ("events_for_counts", "name IS ?4"),
+            None => ("events_for_live", "?4 IS NULL"),
+        };
+        let mut query = self.transaction.prepare_cached(&format!(
+            "SELECT id FROM events INDEXED BY {index}
+             WHERE app_id = ?1 AND is_test = ?2 AND {by_name} ORDER BY id DESC LIMIT ?3"
+        ))?;
+        let name = filter.name.as_ref().and_then(Option::as_ref);
+        let mut ids = Vec::new();
+        for app in &apps {
+            for mode in &modes {
+                for id in query.query_map(params![app, mode, limit, name], |row| row.get(0))? {
+                    ids.push(id?);
+                }
+            }
+        }
+        ids.sort_unstable_by(|a: &i64, b| b.cmp(a));
+        ids.truncate(limit as usize);
+        Ok(ids)
+    }
+
     /// Events stored after the one with the given ID, the newest first.
     pub fn latest<T>(
         &self,
@@ -391,25 +428,28 @@ impl Snapshot<'_> {
         // Applied to one event after the other: all of them could be too large for the memory.
         view: impl Fn(StoredEvent) -> T,
     ) -> rusqlite::Result<Vec<T>> {
-        let by_name = match &filter.name {
-            None => "?5 IS NULL",
-            // Only a few events are new.
-            Some(_) if after > 0 => "events.name IS ?5",
-            // Found in the index: events with this name may be rare, and the table is large.
-            Some(_) => {
-                "events.id IN (
-                    SELECT id FROM events
-                    WHERE app_id IN (SELECT id FROM apps WHERE ?2 IS NULL OR id = ?2)
-                      AND is_test IN (ifnull(?3, 0), ifnull(?3, 1)) AND name IS ?5
-                    ORDER BY received_at DESC LIMIT ?4)"
-            }
+        // Only a few events are new. Otherwise, those of the filter may be rare, and the table is large.
+        let found = if after == 0 && (filter.app_id.is_some() || filter.is_test.is_some() || filter.name.is_some()) {
+            Some(serde_json::json!(self.latest_ids(filter, limit)?).to_string())
+        } else {
+            None
+        };
+        let by_name = if filter.name.is_some() {
+            "events.name IS ?5"
+        } else {
+            "?5 IS NULL"
+        };
+        let by_id = if found.is_some() {
+            "events.id IN (SELECT value FROM json_each(?6))"
+        } else {
+            "?6 IS NULL"
         };
         self.transaction
             .prepare_cached(&format!(
-                "SELECT events.id, apps.name, user, session, events.name, received_at, is_test, value, parameters
+                "SELECT apps.name, user, session, events.name, received_at, is_test, value, parameters
                  FROM events JOIN apps ON apps.id = app_id
                  WHERE events.id > ?1 AND (?2 IS NULL OR app_id = ?2) AND (?3 IS NULL OR is_test = ?3)
-                   AND {by_name}
+                   AND {by_name} AND {by_id}
                  ORDER BY events.id DESC LIMIT ?4"
             ))?
             .query_map(
@@ -418,19 +458,19 @@ impl Snapshot<'_> {
                     filter.app_id,
                     filter.is_test,
                     limit,
-                    filter.name.clone().flatten()
+                    filter.name.clone().flatten(),
+                    found
                 ],
                 |row: &Row| {
                     Ok(view(StoredEvent {
-                        id: row.get(0)?,
-                        app: row.get(1)?,
-                        user: row.get(2)?,
-                        session: row.get(3)?,
-                        name: row.get(4)?,
-                        received_at: row.get(5)?,
-                        is_test: row.get(6)?,
-                        value: row.get(7)?,
-                        parameters: row.get(8)?,
+                        app: row.get(0)?,
+                        user: row.get(1)?,
+                        session: row.get(2)?,
+                        name: row.get(3)?,
+                        received_at: row.get(4)?,
+                        is_test: row.get(5)?,
+                        value: row.get(6)?,
+                        parameters: row.get(7)?,
                     }))
                 },
             )?

@@ -150,6 +150,8 @@ pub fn router(app: App) -> Router {
         .route("/backups/list", get(backups::list_only))
         .route("/backups/settings", post(backups::update))
         .route("/backups/{name}", get(backups::download))
+        .route("/backups/{name}/delete", post(backups::delete))
+        .fallback(web::no_such_page)
         .layer(middleware::from_fn_with_state(app.clone(), login::protect))
         .route("/health", get(health::show))
         .route("/login", get(login::show).post(login::log_in))

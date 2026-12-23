@@ -6,12 +6,16 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Added
 
-- Backups: Plainstats makes one every day and keeps the last 7. On the new page, you can change or turn off the schedule, make one at once, and download them.
+- Backups: Plainstats makes one every day and keeps the last 7. On the new page, you can change or turn off the schedule, make one at once, download and delete them.
 - A health check: Docker and hosting panels can see whether the server works. It is available at `/health` too, for example for a monitoring service.
 
 ### Changed
 
 - The app, the kind of events and the period stay as you chose them, also after you visit another page or close the browser. Live has its own choice of test or production events, and shows all of them at first.
+- On phones, Live shows the parameters of an event below each other, together with its app, user and session.
+- The page of an app leads to its statistics, and addresses that do not exist to a page that does.
+- Under Events, the whole line of an event can be clicked, not only its name.
+- Live is much faster with a filter if there are many events. The first start after the update takes a few seconds longer with a large database.
 
 ### Fixed
 
@@ -20,6 +24,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 - Events with very long or very many parameters made Live and the breakdown unusable. Long values are now cut on the page, but stored completely.
 - The command that restores a backup deleted the latest events if it did not find the file. See the README.
 - The server could not be stopped as long as a request was unfinished. It now waits for 5 seconds at most.
+- Live with the name of an event did not show new events of devices that had been offline. After an app was deleted, an open page could miss some.
 
 ## [0.1.2]
 

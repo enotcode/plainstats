@@ -14,7 +14,7 @@ use crate::{
     app_form::{Messages, checked},
     db::{AppDetails, RegisteredApp},
     overview::grouped,
-    web::{format_time, is_https, respond},
+    web::{self, format_time, is_https, respond},
 };
 
 /// The apps with the same namespace.
@@ -262,7 +262,7 @@ fn with_error_status(is_error: bool, mut response: Response) -> Response {
 }
 
 fn not_found() -> Response {
-    (StatusCode::NOT_FOUND, "This app does not exist").into_response()
+    web::not_found("This app does not exist", "/apps", "Show my apps")
 }
 
 fn failed(error: &str) -> Response {

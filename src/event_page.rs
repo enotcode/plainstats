@@ -3,8 +3,7 @@
 use askama::Template;
 use axum::{
     extract::{Query, State},
-    http::StatusCode,
-    response::{IntoResponse, Response},
+    response::Response,
 };
 use serde::Deserialize;
 
@@ -15,7 +14,7 @@ use crate::{
     events::SDK_PREFIX,
     overview::{DayView, Total, grouped, rows, total},
     selection::{PERIODS, Parameters, Selection},
-    web::{MAX_VALUE_LENGTH, NO_NAME, app_name, app_with_keys, has_events, respond, shorten},
+    web::{self, MAX_VALUE_LENGTH, NO_NAME, app_name, app_with_keys, has_events, respond, shorten},
 };
 
 /// How many values are listed. The others are summed up.
@@ -279,12 +278,12 @@ fn summary(number: &NumberSummary) -> [(&'static str, String); 3] {
     // At most two digits after the point, and none if they are zeros.
     let format = |number: f64| ((number * 100.0).round() / 100.0).to_string();
     [
-        ("Average value", format(number.average)),
+        ("Average", format(number.average)),
         ("Lowest", format(number.least)),
         ("Highest", format(number.greatest)),
     ]
 }
 
 fn not_found() -> Response {
-    (StatusCode::NOT_FOUND, "There is no such event").into_response()
+    web::not_found("There is no such event", "/events", "Show all events")
 }

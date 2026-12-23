@@ -83,6 +83,11 @@
       isSending = true;
       fields.forEach((field) => touched.add(field));
       const answer = await check().catch(() => null);
+      // Canceled in the meantime.
+      if (!form.closest("dialog").open) {
+        isSending = false;
+        return;
+      }
       const wrong = answer && fields.find((field) => answer.errors[field.name]);
       if (!wrong) return form.submit();
       isSending = false;

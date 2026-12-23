@@ -80,8 +80,11 @@ impl Selection {
     }
 }
 
-/// Such as "+12%", or `None` if there was nothing before.
+/// Such as "+12%" or "0%", or `None` if there was nothing before.
 pub fn change(current: i64, previous: i64) -> Option<String> {
     let percent = ((current - previous) as f64 / previous as f64 * 100.0).round() as i64;
-    (previous > 0).then(|| format!("{percent:+}%"))
+    (previous > 0).then(|| match percent {
+        0 => "0%".into(),
+        _ => format!("{percent:+}%"),
+    })
 }

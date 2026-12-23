@@ -9,6 +9,7 @@
               <th class="cell w-full text-left font-normal">Made at (UTC)</th>
               <th class="cell font-normal">Size</th>
               <th class="cell"><span class="sr-only">Download</span></th>
+              <th class="cell"><span class="sr-only">Delete</span></th>
             </tr>
           </thead>
           <tbody>
@@ -17,6 +18,7 @@
               <th class="cell text-left font-semibold">{{ row.time }}{% if row.is_manual %} <span class="font-normal text-muted">by hand</span>{% endif %}</th>
               <td class="cell whitespace-nowrap">{{ row.size }}</td>
               <td class="cell"><a class="link" href="/backups/{{ row.name }}" download aria-label="Download the backup of {{ row.time }}">Download</a></td>
+              <td class="cell"><a class="text-danger underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-danger" href="/backups?delete={{ row.name }}" aria-label="Delete the backup of {{ row.time }}">Delete</a></td>
             </tr>
             {% endfor %}
           </tbody>

@@ -19,10 +19,11 @@
       {% call icon::of(app, "size-9 sm:size-10") %}{% endcall %}
       <div class="mr-auto flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
         <h1 class="text-2xl font-semibold tracking-tight wrap-anywhere sm:text-3xl">{{ app.name }}</h1>
+        <a class="link text-sm" href="/?app={{ app.id|urlencode }}">View statistics</a>
         {% if !app.store_url.is_empty() %}<a class="link text-sm" href="{{ app.store_url }}" target="_blank" rel="noreferrer">Store page</a>{% endif %}
         {% if saved %}<span class="text-sm text-muted" role="status">Changes saved</span>{% endif %}
       </div>
-      <a class="shrink-0 rounded border border-line p-2 text-muted hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-accent" href="?dialog=edit" data-opens="edit-app" aria-label="Edit details" title="Edit details">
+      <a class="shrink-0 rounded border border-line p-2 text-muted hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-accent" href="/apps/{{ app.id|urlencode_strict }}?dialog=edit" data-opens="edit-app" aria-label="Edit details" title="Edit details">
         <svg class="size-5 fill-none stroke-current" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="5.5" stroke-width="2.5"/><path stroke-width="3.5" d="M12 5.5V2M12 18.5V22M5.5 12H2M18.5 12H22M7.4 7.4 4.93 4.93M16.6 16.6l2.47 2.47M7.4 16.6l-2.47 2.47M16.6 7.4l2.47-2.47"/></svg>
       </a>
     </div>
@@ -39,7 +40,7 @@
     </section>
 
     <section class="mt-14 max-w-3xl">
-      <a class="font-semibold text-danger underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-danger" href="?dialog=delete" data-opens="delete-app">Delete app</a>
+      <a class="font-semibold text-danger underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-danger" href="/apps/{{ app.id|urlencode_strict }}?dialog=delete" data-opens="delete-app">Delete app</a>
     </section>
 
     <dialog class="dialog" id="edit-app" aria-labelledby="edit-app-title" closedby="any"{% if editing %} open{% endif %}>

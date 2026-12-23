@@ -732,7 +732,7 @@ async fn breakdown_by_parameter() {
         ["&#60;b&#62;", "1", "25.0%", "1"],
     ];
     assert_eq!(broken_down(&page), expected);
-    for (label, value) in [("Average value", "1.75"), ("Lowest", "1"), ("Highest", "2.5")] {
+    for (label, value) in [("Average", "1.75"), ("Lowest", "1"), ("Highest", "2.5")] {
         let (_, rest) = page.split_once(label).unwrap();
         assert!(
             rest.split_once("</dd>").unwrap().0.ends_with(&format!(">{value}")),
@@ -821,6 +821,73 @@ async fn live_events_with_one_name() {
         assert_eq!(count(&open(&server, path).await), expected, "{path}");
     }
     assert!(open(&server, "/rows?after=1&name=A").await.contains("&#38;name=A"));
+}
+
+/// Where an open Live page continues.
+fn after(html: &str) -> i64 {
+    let (_, rest) = html.split_once("/rows?after=").unwrap();
+    rest.split_once("&").unwrap().0.parse().unwrap()
+}
+
+#[tokio::test]
+async fn live_shows_what_arrived_last() {
+    let server = server();
+    // More than fit on the page, and then older ones of a device that was offline.
+    let now = OffsetDateTime::now_utc();
+    let sent = |name: &str, number: usize, ago: Duration| {
+        let mut sent = event(name);
+        sent["receivedAt"] = json!((now - ago).format(&Rfc3339).unwrap());
+        sent["number"] = json!(number);
+        sent
+    };
+    let recent: Vec<_> = (0..200).map(|number| sent("A", number, Duration::ZERO)).collect();
+    ingest(&server, "/v3/com.example/", &json!(recent)).await;
+    ingest(
+        &server,
+        "/v3/com.example/",
+        &json!([sent("A", 1000, Duration::days(3))]),
+    )
+    .await;
+    for filter in ["", "?name=A", "?app=ABC", "?mode=test", "?app=ABC&mode=test&name=A"] {
+        let page = open(&server, &format!("/live{filter}")).await;
+        assert_eq!(count(&page), 200, "{filter}");
+        assert!(page.contains(">1000</dd>"), "{filter}");
+    }
+
+    // Events that are not shown do not have to be read again.
+    let quiet = open(&server, "/live?app=OTHER&mode=").await;
+    assert_eq!((count(&quiet), after(&quiet)), (0, 201));
+    let mut other = event("B");
+    other["appID"] = json!("OTHER");
+    ingest(&server, "/v3/com.example/", &json!([other])).await;
+    let rows = open(&server, "/rows?after=201&app=OTHER&mode=").await;
+    assert_eq!((count(&rows), after(&rows)), (1, 202));
+
+    // The IDs of deleted events are used again.
+    post(&server, "/apps/OTHER/delete", "name=Second+game").await;
+    assert_eq!(after(&open(&server, "/rows?after=202&app=&mode=").await), 201);
+    ingest(&server, "/v3/com.example/", &json!([event("C")])).await;
+    assert_eq!(count(&open(&server, "/rows?after=201&app=&mode=").await), 1);
+}
+
+#[tokio::test]
+async fn unknown_pages_lead_back() {
+    let server = server();
+    let cookie = cookie(&server).await;
+    for (path, link) in [
+        ("/nope", "/"),
+        ("/apps/NOPE", "/apps"),
+        ("/event?name=a+b", "/events"),
+        ("/backups/x", "/backups"),
+    ] {
+        let request = Request::get(path).header(header::COOKIE, &cookie);
+        let (status, page) = send(&server, request.body(Body::empty()).unwrap()).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}");
+        assert!(
+            page.contains(&format!("<a class=\"button mt-6\" href=\"{link}\">")),
+            "{path}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -1091,6 +1158,17 @@ async fn backups_can_be_made_and_downloaded() {
         let path = format!("/backups/{other}");
         assert_eq!(get(&path, &cookie).await.0, StatusCode::NOT_FOUND, "{other}");
     }
+
+    let name = link.strip_prefix("/backups/").unwrap();
+    let page = open(&server, &format!("/backups?delete={name}")).await;
+    assert!(page.contains(&format!("action=\"/backups/{name}/delete\"")));
+    assert!(!open(&server, "/backups?delete=plainstats.db").await.contains("<dialog"));
+    let (status, _) = post(&server, "/backups/plainstats.db/delete", "").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "only backups can be deleted");
+    assert!(std::fs::exists(&path).unwrap());
+    let (status, _) = post(&server, &format!("/backups/{name}/delete"), "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert_eq!(get(link, &cookie).await.0, StatusCode::NOT_FOUND);
 
     post(&server, "/backups/settings", "schedule=0").await;
     post(&server, "/backups/settings", "keep=3").await;

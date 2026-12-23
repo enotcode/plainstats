@@ -119,6 +119,7 @@ pub fn total(label: &'static str, current: i64, previous: i64, days: i64) -> Tot
         label,
         value: grouped(current),
         change: match change(current, previous) {
+            Some(change) if change == "0%" => format!("no change from the previous {days} days"),
             Some(change) => format!("{change} vs previous {days} days"),
             None => format!("none in the previous {days} days"),
         },

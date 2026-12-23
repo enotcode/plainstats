@@ -10,7 +10,7 @@ use std::{
 use askama::Template;
 use axum::{
     Form,
-    extract::{Path, Request, State},
+    extract::{Path, Query, Request, State},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
@@ -21,7 +21,7 @@ use tower_http::services::ServeFile;
 use crate::{
     App, blocking_result,
     db::{self, DAY},
-    web::{now, respond},
+    web::{self, now, respond},
 };
 
 /// In days, with 0 for never.
@@ -133,6 +133,14 @@ fn remove_unfinished(directory: &FilePath) -> io::Result<()> {
     Ok(())
 }
 
+/// Someone else may have deleted it already.
+fn remove(directory: &FilePath, backup: &Backup) -> io::Result<()> {
+    match fs::remove_file(directory.join(backup.name())) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        result => result,
+    }
+}
+
 /// Deletes all but the newest ones, for each kind: manual ones do not replace those of the schedule.
 fn remove_old(directory: &FilePath, keep: usize, now: i64) -> io::Result<()> {
     let mut backups = list(directory)?;
@@ -141,7 +149,7 @@ fn remove_old(directory: &FilePath, keep: usize, now: i64) -> io::Result<()> {
     for is_manual in [true, false] {
         let same_kind = backups.iter().filter(|(backup, _)| backup.is_manual == is_manual);
         for (old, _) in same_kind.skip(keep) {
-            fs::remove_file(directory.join(old.name()))?;
+            remove(directory, old)?;
         }
     }
     Ok(())
@@ -251,6 +259,7 @@ pub async fn keep_schedule(app: App) {
     }
 }
 
+#[derive(Clone)]
 struct BackupView {
     name: String,
     time: String,
@@ -274,6 +283,8 @@ struct ListPart {
 struct BackupsPage {
     settings: Settings,
     list: ListPart,
+    /// The one to confirm the deletion of.
+    deleting: Option<BackupView>,
 }
 
 impl BackupsPage {
@@ -311,11 +322,22 @@ async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
     })
 }
 
-pub async fn page(State(app): State<App>) -> Response {
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Parameters {
+    delete: String,
+}
+
+pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
     let page = async {
         let settings = settings(&app).await?;
         let list = list_part(&app, settings).await?;
-        Ok(BackupsPage { settings, list })
+        let deleting = list.rows.iter().find(|row| row.name == parameters.delete).cloned();
+        Ok(BackupsPage {
+            settings,
+            list,
+            deleting,
+        })
     };
     respond(page.await)
 }
@@ -369,8 +391,27 @@ pub async fn update(State(app): State<App>, Form(changes): Form<Changes>) -> Res
     }
 }
 
+pub async fn delete(State(app): State<App>, Path(name): Path<String>) -> Response {
+    // Checked, so the path cannot lead to other files.
+    let Some(backup) = Backup::from_name(&name) else {
+        return not_found();
+    };
+    let directory = directory(&app.config.database);
+    let result = blocking_result(move || remove(&directory, &backup).map_err(|error| error.to_string())).await;
+    match result {
+        Ok(()) => Redirect::to("/backups").into_response(),
+        Err(error) => {
+            eprintln!("Deleting the backup {name} failed: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+fn not_found() -> Response {
+    web::not_found("This backup does not exist", "/backups", "Show all backups")
+}
+
 pub async fn download(State(app): State<App>, Path(name): Path<String>, request: Request) -> Response {
-    let not_found = || (StatusCode::NOT_FOUND, "This backup does not exist anymore").into_response();
     // Checked, so the path cannot lead to other files.
     let Some(backup) = Backup::from_name(&name) else {
         return not_found();

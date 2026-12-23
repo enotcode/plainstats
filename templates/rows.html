@@ -1,18 +1,21 @@
 <tr hidden hx-get="/rows?after={{ after }}&amp;app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}{{ name_filter }}" hx-trigger="every 2s" hx-swap="outerHTML"></tr>
 {% for row in rows %}
-<tr class="event{% if is_new %} event-new{% endif %} border-t border-line align-top">
-  <td class="cell whitespace-nowrap tabular-nums text-muted">{{ row.time }}</td>
-  <td class="cell">
+<tr class="event{% if is_new %} event-new{% endif %} border-t border-line align-top max-sm:flex max-sm:flex-wrap max-sm:justify-between max-sm:py-2">
+  <td class="cell whitespace-nowrap tabular-nums text-muted max-sm:p-0">{{ row.time }}</td>
+  <td class="cell max-sm:order-last max-sm:w-full max-sm:p-0">
     <details>
       <summary class="ml-4 list-outside cursor-pointer font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-accent">{{ row.name }}{% if row.is_test %} <span class="ml-1 rounded bg-test px-1.5 py-0.5 text-xs font-normal text-ink">test</span>{% endif %}</summary>
-      <dl class="my-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
-        {% for (key, value) in row.parameters %}<dt class="text-muted">{{ key }}</dt><dd class="break-all">{{ value }}</dd>
+      <dl class="my-3 grid gap-x-6 sm:grid-cols-[auto_1fr] sm:gap-y-1">
+        {# On phones, there is no room for these columns. #}
+        {% for (key, value) in row.origin() %}{% if !value.is_empty() %}<dt class="text-muted sm:hidden">{{ key }}</dt><dd class="mb-2 break-all sm:hidden">{{ value }}</dd>{% endif %}
+        {% endfor %}
+        {% for (key, value) in row.parameters %}<dt class="text-muted max-sm:wrap-anywhere">{{ key }}</dt><dd class="break-all max-sm:mb-2">{{ value }}</dd>
         {% endfor %}
       </dl>
       {% if row.hidden_count > 0 %}<p class="mb-3 text-muted">{{ row.hidden_count }} more parameters are not shown.</p>{% endif %}
     </details>
   </td>
-  <td class="cell text-right tabular-nums">{{ row.value }}</td>
+  <td class="cell text-right tabular-nums max-sm:p-0">{{ row.value }}</td>
   <td class="cell font-mono text-xs/5 max-sm:hidden">{{ row.user }}</td>
   <td class="cell font-mono text-xs/5 max-sm:hidden">{{ row.session }}</td>
   <td class="cell max-sm:hidden"><span class="block max-w-40 truncate" title="{{ row.app }}">{{ row.app }}</span></td>

@@ -1,6 +1,8 @@
 <section id="breakdown" class="mt-14 [&.htmx-request]:opacity-50" data-by="{{ by }}" data-order="{% if by_value %}value{% endif %}">
       {% if let Some(number) = number %}
-      <dl class="mb-12 flex flex-wrap gap-x-12 gap-y-4">
+      <h2 class="text-lg font-semibold">Value</h2>
+      <p class="mt-1 max-w-prose text-sm text-muted">The number that your app sends with this event. The SDKs call it floatValue.</p>
+      <dl class="mt-4 mb-14 flex flex-wrap gap-x-12 gap-y-4">
         {% for (label, value) in number %}<div><dt class="text-sm font-semibold">{{ label }}</dt><dd class="text-2xl font-bold tracking-tight tabular-nums">{{ value }}</dd></div>
         {% endfor %}
       </dl>

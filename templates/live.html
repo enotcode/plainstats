@@ -31,18 +31,18 @@
     <p class="mt-5 flex flex-wrap items-baseline gap-x-4 gap-y-1"><span class="wrap-anywhere">Only <strong>{{ only_name }}</strong></span><a class="link text-sm" href="?app={{ app|urlencode }}&amp;mode={{ mode }}">Show all names</a></p>
     {% endif %}
     <div class="feed mt-8 sm:mt-10 overflow-x-auto">
-      <table class="w-full text-left text-sm">
-        <thead class="text-muted">
-          <tr>
+      <table class="w-full text-left text-sm max-sm:block">
+        <thead class="text-muted max-sm:block">
+          <tr class="max-sm:flex max-sm:justify-between">
             <th class="cell font-normal">Time (UTC)</th>
-            <th class="cell w-full font-normal">Event</th>
-            <th class="cell text-right font-normal">Value</th>
+            <th class="cell w-full font-normal max-sm:hidden">Event</th>
+            <th class="cell text-right font-normal max-sm:pr-0">Value</th>
             <th class="cell font-normal max-sm:hidden">User</th>
             <th class="cell font-normal max-sm:hidden">Session</th>
             <th class="cell font-normal max-sm:hidden">App</th>
           </tr>
         </thead>
-        <tbody>{% include "rows.html" %}</tbody>
+        <tbody class="max-sm:block">{% include "rows.html" %}</tbody>
       </table>
       <section class="empty">
         {% if has_events %}
