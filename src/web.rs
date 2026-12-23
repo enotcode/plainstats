@@ -162,7 +162,7 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
     let filter = parameters.filter();
     let filter_mode = filter.is_test;
     let result = app
-        .query(move |database| Ok((database.apps()?, database.latest(&filter, 0, ROW_LIMIT)?)))
+        .read(move |database| Ok((database.apps()?, database.latest(&filter, 0, ROW_LIMIT)?)))
         .await;
     respond(result.map(|(apps, events)| LivePage {
         has_events: has_events(&apps, &parameters.app),
@@ -185,7 +185,7 @@ pub async fn rows(State(app): State<App>, Query(parameters): Query<Parameters>) 
     let filter = parameters.filter();
     let after = parameters.after;
     let result = app
-        .query(move |database| database.latest(&filter, after, ROW_LIMIT))
+        .read(move |database| database.latest(&filter, after, ROW_LIMIT))
         .await;
     respond(result.map(|events| RowsPart {
         app: parameters.app,

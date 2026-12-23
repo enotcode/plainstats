@@ -84,7 +84,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
 
     let selected = parameters.app.clone();
     let result = app
-        .query(move |database| {
+        .read(move |database| {
             let apps = database.apps()?;
             let range = Range {
                 app_ids: if selected.is_empty() {

@@ -19,7 +19,7 @@ pub async fn events(State(app): State<App>, Path(namespace): Path<String>, body:
     };
     let count = events.len();
     let result = app
-        .query(move |database| {
+        .write(move |database| {
             if let Some(id) = database.unknown_app(&events)? {
                 return Ok(Some(id));
             }

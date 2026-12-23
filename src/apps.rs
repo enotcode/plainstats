@@ -76,7 +76,7 @@ pub async fn list(State(app): State<App>, Query(parameters): Query<Parameters>) 
 /// `rejected` is a form that was sent, and what is wrong with it.
 async fn list_page(app: &App, adding: bool, rejected: Option<(AppDetails, String)>) -> Response {
     let is_error = rejected.is_some();
-    let result = app.query(|database| database.apps()).await;
+    let result = app.read(|database| database.apps()).await;
     let page = result.map(|apps| {
         let namespaces = namespaces(&apps);
         let (form, error) = rejected.unwrap_or_else(|| {
@@ -116,7 +116,7 @@ pub async fn create(State(app): State<App>, Form(form): Form<AppDetails>) -> Res
     };
     let id = new_id();
     let path = format!("/apps/{id}");
-    match app.query(move |database| database.add_app(&id, &details)).await {
+    match app.write(move |database| database.add_app(&id, &details)).await {
         Ok(()) => Redirect::to(&path).into_response(),
         Err(error) => failed(&error),
     }
@@ -149,7 +149,7 @@ pub async fn show(
 
 async fn app_page(app: &App, id: String, headers: &HeaderMap, changes: Changes) -> Response {
     let result = app
-        .query(move |database| {
+        .read(move |database| {
             let Some(found) = database.apps()?.into_iter().find(|app| app.id == id) else {
                 return Ok(None);
             };
@@ -202,7 +202,7 @@ pub async fn update(
             return app_page(&app, id, &headers, changes).await;
         }
     };
-    match app.query(move |database| database.update_app(&id, &details)).await {
+    match app.write(move |database| database.update_app(&id, &details)).await {
         // Relative to the address of the form, which has the ID.
         Ok(true) => Redirect::to("?saved=true").into_response(),
         Ok(false) => not_found(),
@@ -219,7 +219,7 @@ pub async fn delete(
 ) -> Response {
     let old = id.clone();
     match app
-        .query(move |database| database.delete_app(&old, form.name.trim()))
+        .write(move |database| database.delete_app(&old, form.name.trim()))
         .await
     {
         Ok(true) => Redirect::to("/apps").into_response(),

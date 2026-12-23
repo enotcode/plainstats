@@ -1,4 +1,4 @@
-use plainstats::{App, Config, db::Database, router};
+use plainstats::{App, Config, router};
 
 #[tokio::main]
 async fn main() {
@@ -10,11 +10,12 @@ async fn main() {
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load()?;
-    let database = Database::open(&config.database)?;
-    let listener = tokio::net::TcpListener::bind(&config.address).await?;
+    let address = config.address.clone();
+    let app = App::new(config)?;
+    let listener = tokio::net::TcpListener::bind(address).await?;
     println!("Dashboard: http://{}/", listener.local_addr()?);
 
-    axum::serve(listener, router(App::new(config, database)))
+    axum::serve(listener, router(app))
         .with_graceful_shutdown(shutdown())
         .await?;
     Ok(())

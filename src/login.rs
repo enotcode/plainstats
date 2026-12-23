@@ -55,7 +55,7 @@ pub struct Login {
 pub async fn protect(State(app): State<App>, request: Request, next: Next) -> Response {
     if let Some(token) = session_token(request.headers()) {
         let hash = session_hash(token, &app.config);
-        match app.query(move |database| database.has_session(&hash, now())).await {
+        match app.write(move |database| database.has_session(&hash, now())).await {
             Ok(true) => return next.run(request).await,
             Ok(false) => {}
             Err(error) => return failed(&error),
@@ -107,7 +107,7 @@ pub async fn log_in(State(app): State<App>, headers: HeaderMap, Form(form): Form
     let token = hex::encode(bytes);
     let hash = session_hash(&token, &app.config);
     let result = app
-        .query(move |database| database.add_session(&hash, now(), now() + SESSION_DAYS * DAY))
+        .write(move |database| database.add_session(&hash, now(), now() + SESSION_DAYS * DAY))
         .await;
     if let Err(error) = result {
         return failed(&error);
@@ -123,7 +123,7 @@ pub async fn log_in(State(app): State<App>, headers: HeaderMap, Form(form): Form
 pub async fn log_out(State(app): State<App>, headers: HeaderMap) -> Response {
     if let Some(token) = session_token(&headers) {
         let hash = session_hash(token, &app.config);
-        if let Err(error) = app.query(move |database| database.delete_session(&hash)).await {
+        if let Err(error) = app.write(move |database| database.delete_session(&hash)).await {
             return failed(&error);
         }
     }

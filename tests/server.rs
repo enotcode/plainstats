@@ -1,3 +1,5 @@
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 use axum::{
     Router,
     body::{Body, to_bytes},
@@ -5,21 +7,36 @@ use axum::{
 };
 use plainstats::{
     App, Config,
-    db::{AppDetails, Database},
+    db::{self, AppDetails, Database},
     router,
 };
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use tower::ServiceExt;
 
-fn server() -> Router {
-    let config = Config {
+fn config(database: &str, password: &str) -> Config {
+    Config {
         address: String::new(),
-        database: String::new(),
+        database: database.into(),
         user: "me".into(),
-        password: "secret".into(),
-    };
-    let database = Database::open(":memory:").unwrap();
+        password: password.into(),
+    }
+}
+
+/// The path of a database that does not exist yet.
+fn new_database() -> String {
+    static COUNT: AtomicUsize = AtomicUsize::new(0);
+    let number = COUNT.fetch_add(1, Ordering::Relaxed);
+    let path = format!("{}/{number}.db", env!("CARGO_TARGET_TMPDIR"));
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{path}{suffix}"));
+    }
+    path
+}
+
+fn server() -> Router {
+    let path = new_database();
+    let mut database = Database::open(&path).unwrap();
     for (id, name) in [("ABC", "First game"), ("OTHER", "Second game")] {
         let details = AppDetails {
             namespace: "com.example".into(),
@@ -28,7 +45,7 @@ fn server() -> Router {
         };
         database.add_app(id, &details).unwrap();
     }
-    router(App::new(config, database))
+    router(App::new(config(&path, "secret")).unwrap())
 }
 
 fn event(name: &str) -> Value {
@@ -264,23 +281,11 @@ async fn login_does_not_lead_to_other_websites() {
 
 #[tokio::test]
 async fn new_password_ends_all_sessions() {
-    let path = std::env::temp_dir().join(format!("plainstats-login-{}.db", std::process::id()));
-    let path = path.to_str().unwrap();
-    let start = |password: &str| {
-        let config = Config {
-            address: String::new(),
-            database: String::new(),
-            user: "me".into(),
-            password: password.into(),
-        };
-        router(App::new(config, Database::open(path).unwrap()))
-    };
+    let path = new_database();
+    let start = |password: &str| router(App::new(config(&path, password)).unwrap());
     let cookie = cookie(&start("secret")).await;
     let restarted = visit(&start("secret"), "/apps", &cookie).await;
     let changed = visit(&start("new"), "/apps", &cookie).await;
-    for suffix in ["", "-wal", "-shm"] {
-        let _ = std::fs::remove_file(format!("{path}{suffix}"));
-    }
     assert_eq!((restarted.0, changed.0), (StatusCode::OK, StatusCode::SEE_OTHER));
 }
 
@@ -568,12 +573,11 @@ async fn other_websites_cannot_change_apps() {
 
 #[test]
 fn older_databases_keep_their_apps() {
-    let path = std::env::temp_dir().join(format!("plainstats-test-{}.db", std::process::id()));
-    let path = path.to_str().unwrap();
+    let path = new_database();
     let batch = plainstats::event::parse_batch(json!([event("A")]).to_string().as_bytes()).unwrap();
     // As if by an older version: the app is not registered.
-    Database::open(path).unwrap().insert(&batch).unwrap();
-    let apps = Database::open(path).unwrap().apps().unwrap();
-    std::fs::remove_file(path).unwrap();
+    Database::open(&path).unwrap().insert(&batch).unwrap();
+    let _database = Database::open(&path).unwrap();
+    let apps = db::read(&path, |database| database.apps()).unwrap();
     assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("ABC", "ABC"));
 }

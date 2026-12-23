@@ -21,40 +21,70 @@ use axum::{
 use tower_http::cors::{Any, CorsLayer};
 
 pub use config::Config;
-use db::Database;
+use db::{Database, Snapshot};
+use tokio::sync::Semaphore;
 
 /// SDKs send up to 100 events of at most 1 MB each, but a usual batch is around 200 KB.
 const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
+
+/// How many pages can read the database at the same time. The others wait.
+const MAX_READERS: usize = 4;
 
 #[derive(Clone)]
 pub struct App {
     config: Arc<Config>,
     database: Arc<Mutex<Database>>,
+    readers: Arc<Semaphore>,
 }
 
 impl App {
-    pub fn new(config: Config, database: Database) -> Self {
-        Self {
+    /// Opens the database, or creates it.
+    pub fn new(config: Config) -> rusqlite::Result<Self> {
+        let database = Database::open(&config.database)?;
+        Ok(Self {
             config: Arc::new(config),
             database: Arc::new(Mutex::new(database)),
-        }
+            readers: Arc::new(Semaphore::new(MAX_READERS)),
+        })
     }
 
-    /// Runs a query on a thread where blocking is allowed.
-    async fn query<T: Send + 'static>(
+    /// Reads from the database, while others can write to it.
+    async fn read<T: Send + 'static>(
+        &self,
+        run: impl FnOnce(&Snapshot) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Result<T, String> {
+        let permit = self.readers.clone().acquire_owned().await;
+        let permit = permit.map_err(|error| error.to_string())?;
+        let config = self.config.clone();
+        blocking(move || {
+            // Held until the query ends, even if the browser does not wait for it.
+            let _permit = permit;
+            db::read(&config.database, run)
+        })
+        .await
+    }
+
+    /// Changes the database, one after the other.
+    async fn write<T: Send + 'static>(
         &self,
         run: impl FnOnce(&mut Database) -> rusqlite::Result<T> + Send + 'static,
     ) -> Result<T, String> {
         let database = self.database.clone();
-        tokio::task::spawn_blocking(move || {
+        blocking(move || {
             // A panic during an earlier query rolls its transaction back, so the connection is usable.
             let mut database = database.lock().unwrap_or_else(|error| error.into_inner());
             run(&mut database)
         })
         .await
+    }
+}
+
+/// Runs a query on a thread where blocking is allowed.
+async fn blocking<T: Send + 'static>(run: impl FnOnce() -> rusqlite::Result<T> + Send + 'static) -> Result<T, String> {
+    tokio::task::spawn_blocking(run)
+        .await
         .map_err(|error| error.to_string())?
         .map_err(|error| error.to_string())
-    }
 }
 
 pub fn router(app: App) -> Router {
@@ -91,4 +121,54 @@ pub fn router(app: App) -> Router {
         .layer(middleware::from_fn(web::guard));
 
     ingest.merge(dashboard).with_state(app)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{sync::mpsc, time::Duration};
+
+    use super::*;
+
+    #[tokio::test]
+    async fn slow_page_blocks_nobody() {
+        let path = std::env::temp_dir().join(format!("plainstats-slow-{}.db", std::process::id()));
+        let path = path.to_str().unwrap().to_owned();
+        let app = App::new(Config {
+            address: String::new(),
+            database: path.clone(),
+            user: "me".into(),
+            password: "secret".into(),
+        })
+        .unwrap();
+
+        let (started, is_started) = tokio::sync::oneshot::channel();
+        let (finish, is_finished) = mpsc::channel::<()>();
+        let slow = app.clone();
+        let slow = tokio::spawn(async move {
+            slow.read(move |database| {
+                let before = database.apps()?.len();
+                started.send(()).unwrap();
+                let _ = is_finished.recv();
+                Ok((before, database.apps()?.len()))
+            })
+            .await
+        });
+        is_started.await.unwrap();
+
+        let others = async {
+            app.write(|database| database.add_app("ABC", &db::AppDetails::default()))
+                .await
+                .unwrap();
+            app.read(|database| Ok(database.apps()?.len())).await.unwrap()
+        };
+        let others = tokio::time::timeout(Duration::from_secs(10), others).await;
+        drop(finish);
+        let slow = slow.await.unwrap().unwrap();
+        drop(app);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path}{suffix}"));
+        }
+        assert_eq!(others, Ok(1), "a new page sees the app");
+        assert_eq!(slow, (0, 0), "the slow one does not change while it is read");
+    }
 }

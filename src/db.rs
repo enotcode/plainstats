@@ -3,7 +3,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{Connection, OptionalExtension, Row, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -51,9 +51,15 @@ const SCHEMA: &str = "
         SELECT DISTINCT app_id, 'default', app_id, '' FROM events WHERE NOT EXISTS (SELECT 1 FROM apps);
 ";
 
+/// The connection that writes. Its queries have to be short: everything that is stored waits for them.
 pub struct Database {
     connection: Connection,
     salt: String,
+}
+
+/// A view of the database that does not change while it is used, and does not block writing.
+pub struct Snapshot<'connection> {
+    transaction: Transaction<'connection>,
 }
 
 /// What can be changed about an app.
@@ -177,9 +183,83 @@ impl Database {
         transaction.commit()
     }
 
+    pub fn has_session(&self, hash: &[u8], now: i64) -> rusqlite::Result<bool> {
+        self.connection
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM sessions WHERE hash = ?1 AND expires_at > ?2)")?
+            .query_row(params![hash, now], |row| row.get(0))
+    }
+
+    /// Also forgets the sessions that have expired.
+    pub fn add_session(&mut self, hash: &[u8], now: i64, expires_at: i64) -> rusqlite::Result<()> {
+        self.connection
+            .execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
+        self.connection.execute(
+            "INSERT INTO sessions (hash, expires_at) VALUES (?1, ?2)",
+            params![hash, expires_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_session(&mut self, hash: &[u8]) -> rusqlite::Result<()> {
+        self.connection
+            .execute("DELETE FROM sessions WHERE hash = ?1", [hash])?;
+        Ok(())
+    }
+
+    pub fn add_app(&mut self, id: &str, details: &AppDetails) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "INSERT INTO apps (id, namespace, name, store_url) VALUES (?1, ?2, ?3, ?4)",
+            [id, &details.namespace, &details.name, &details.store_url],
+        )?;
+        Ok(())
+    }
+
+    /// Returns false if there is no such app.
+    pub fn update_app(&mut self, id: &str, details: &AppDetails) -> rusqlite::Result<bool> {
+        let updated = self.connection.execute(
+            "UPDATE apps SET namespace = ?2, name = ?3, store_url = ?4 WHERE id = ?1",
+            [id, &details.namespace, &details.name, &details.store_url],
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// Deletes an app and its events. Returns false if there is no app with this ID and name.
+    pub fn delete_app(&mut self, id: &str, name: &str) -> rusqlite::Result<bool> {
+        let transaction = self.connection.transaction()?;
+        let deleted = transaction.execute("DELETE FROM apps WHERE id = ?1 AND name = ?2", [id, name])?;
+        if deleted > 0 {
+            transaction.execute("DELETE FROM events WHERE app_id = ?1", [id])?;
+        }
+        transaction.commit()?;
+        Ok(deleted > 0)
+    }
+
+    /// An app of the events that is not registered.
+    pub fn unknown_app(&self, events: &[Event]) -> rusqlite::Result<Option<String>> {
+        let ids: HashSet<&str> = events.iter().map(|event| event.app_id.as_str()).collect();
+        let mut find = self
+            .connection
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM apps WHERE id = ?1)")?;
+        for id in ids {
+            if !find.query_row([id], |row| row.get::<_, bool>(0))? {
+                return Ok(Some(id.to_owned()));
+            }
+        }
+        Ok(None)
+    }
+}
+
+/// Runs queries on a connection of their own, so they can take long.
+pub fn read<T>(path: &str, run: impl FnOnce(&Snapshot) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let transaction = connection.transaction()?;
+    run(&Snapshot { transaction })
+}
+
+impl Snapshot<'_> {
     /// Events stored after the one with the given ID, the newest first.
     pub fn latest(&self, filter: &Filter, after: i64, limit: u32) -> rusqlite::Result<Vec<StoredEvent>> {
-        self.connection
+        self.transaction
             .prepare_cached(
                 "SELECT events.id, apps.name, user, session, events.name, received_at, is_test, value, parameters
                  FROM events JOIN apps ON apps.id = app_id
@@ -202,32 +282,9 @@ impl Database {
             .collect()
     }
 
-    pub fn has_session(&self, hash: &[u8], now: i64) -> rusqlite::Result<bool> {
-        self.connection
-            .prepare_cached("SELECT EXISTS (SELECT 1 FROM sessions WHERE hash = ?1 AND expires_at > ?2)")?
-            .query_row(params![hash, now], |row| row.get(0))
-    }
-
-    /// Also forgets the sessions that have expired.
-    pub fn add_session(&self, hash: &[u8], now: i64, expires_at: i64) -> rusqlite::Result<()> {
-        self.connection
-            .execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
-        self.connection.execute(
-            "INSERT INTO sessions (hash, expires_at) VALUES (?1, ?2)",
-            params![hash, expires_at],
-        )?;
-        Ok(())
-    }
-
-    pub fn delete_session(&self, hash: &[u8]) -> rusqlite::Result<()> {
-        self.connection
-            .execute("DELETE FROM sessions WHERE hash = ?1", [hash])?;
-        Ok(())
-    }
-
     /// All apps by name.
     pub fn apps(&self) -> rusqlite::Result<Vec<RegisteredApp>> {
-        self.connection
+        self.transaction
             .prepare_cached(
                 "SELECT id, namespace, name, store_url, nullif(max(
                     ifnull((SELECT max(received_at) FROM events WHERE app_id = apps.id AND is_test = 0), 0),
@@ -247,52 +304,10 @@ impl Database {
             .collect()
     }
 
-    pub fn add_app(&self, id: &str, details: &AppDetails) -> rusqlite::Result<()> {
-        self.connection.execute(
-            "INSERT INTO apps (id, namespace, name, store_url) VALUES (?1, ?2, ?3, ?4)",
-            [id, &details.namespace, &details.name, &details.store_url],
-        )?;
-        Ok(())
-    }
-
-    /// Returns false if there is no such app.
-    pub fn update_app(&self, id: &str, details: &AppDetails) -> rusqlite::Result<bool> {
-        let updated = self.connection.execute(
-            "UPDATE apps SET namespace = ?2, name = ?3, store_url = ?4 WHERE id = ?1",
-            [id, &details.namespace, &details.name, &details.store_url],
-        )?;
-        Ok(updated > 0)
-    }
-
-    /// Deletes an app and its events. Returns false if there is no app with this ID and name.
-    pub fn delete_app(&mut self, id: &str, name: &str) -> rusqlite::Result<bool> {
-        let transaction = self.connection.transaction()?;
-        let deleted = transaction.execute("DELETE FROM apps WHERE id = ?1 AND name = ?2", [id, name])?;
-        if deleted > 0 {
-            transaction.execute("DELETE FROM events WHERE app_id = ?1", [id])?;
-        }
-        transaction.commit()?;
-        Ok(deleted > 0)
-    }
-
     pub fn count_events(&self, app_id: &str) -> rusqlite::Result<i64> {
-        self.connection
+        self.transaction
             .prepare_cached("SELECT count(*) FROM events WHERE app_id = ?1")?
             .query_row([app_id], |row| row.get(0))
-    }
-
-    /// An app of the events that is not registered.
-    pub fn unknown_app(&self, events: &[Event]) -> rusqlite::Result<Option<String>> {
-        let ids: HashSet<&str> = events.iter().map(|event| event.app_id.as_str()).collect();
-        let mut find = self
-            .connection
-            .prepare_cached("SELECT EXISTS (SELECT 1 FROM apps WHERE id = ?1)")?;
-        for id in ids {
-            if !find.query_row([id], |row| row.get::<_, bool>(0))? {
-                return Ok(Some(id.to_owned()));
-            }
-        }
-        Ok(None)
     }
 
     /// Counts for the whole range. Not the sum of the days: a player can come back on another day.
@@ -308,7 +323,7 @@ impl Database {
 
     fn count(&self, range: &Range, group: &str) -> rusqlite::Result<Vec<(i64, Counts)>> {
         // A list of apps, even if it has all of them, lets SQLite use the index for the dates too.
-        self.connection
+        self.transaction
             .prepare_cached(&format!(
                 "SELECT {group} AS day, count(DISTINCT user), count(DISTINCT session), count(*) FILTER (WHERE name = ?5)
                  FROM events
