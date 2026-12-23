@@ -1,6 +1,6 @@
 [package]
 name = "plainstats"
-version = "0.1.1"
+version = "0.1.2"
 edition = "2024"
 description = "Lightweight self-hosted analytics for apps and games"
 license = "MIT"
