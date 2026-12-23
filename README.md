@@ -17,6 +17,43 @@ cargo run --release
 
 Open http://127.0.0.1:8080 and log in with the user name and password from `.env`. Under **My apps**, add an app with a name and a namespace such as `com.example`. Its page shows the keys to copy into your SDK: app ID, namespace and base URL.
 
+## Run it on a server
+
+By default, the container opens no ports on the server, so it cannot be in conflict with anything. It listens on port 8080 inside its Docker network.
+
+### With a hosting panel
+
+If your server has a panel that builds apps from a Git repository and takes care of domains, create an app from this repository, built with its `Dockerfile`. Then set:
+
+- **Environment:** `PLAINSTATS_USER` and `PLAINSTATS_PASSWORD`
+- **Volume:** mounted at `/data`. Without it, all data is lost with the next deployment.
+- **Domain:** yours, with the container port `8080`
+
+### With Docker Compose
+
+```sh
+git clone https://github.com/enotcode/plainstats.git
+cd plainstats
+cp .env.example .env # then set a password in it
+docker compose up -d --build
+```
+
+Who takes care of the domain and HTTPS?
+
+| On your server | In `.env` |
+|---|---|
+| A proxy in Docker, such as Traefik | Nothing. Connect it to the network `plainstats_default` and forward to `plainstats:8080` |
+| A proxy outside of Docker, such as nginx | `COMPOSE_FILE` with `compose.port.yaml`, and `PLAINSTATS_PORT` |
+| Nothing on the ports 80 and 443 | `COMPOSE_FILE` with `compose.https.yaml`, and `PLAINSTATS_DOMAIN`. This adds [Caddy](https://caddyserver.com), which gets a certificate by itself |
+
+Update with `git pull` and the same command. The database is in the volume `plainstats_data`. To back it up, stop the server for a moment. SDKs keep their events and send them again:
+
+```sh
+docker compose stop plainstats
+docker compose cp plainstats:/data ./backup
+docker compose start plainstats
+```
+
 ## Settings
 
 Set them in the file `.env` in the directory you start Plainstats from, or as environment variables, which take precedence.
@@ -30,7 +67,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 
 ## Before you put it on the internet
 
-- Run it behind a reverse proxy with HTTPS, such as Caddy. Otherwise the password is sent unencrypted.
+- Use HTTPS. Otherwise the password is sent unencrypted.
 - Use a long random password. Wrong ones are answered slowly, but can be tried without limit.
 - Limit the request rate of `/v3/` in the proxy. The protocol has no authentication, so everyone who knows the address and the keys of an app can send events. The keys are part of every released app.
 - Keep the `Host` header and set `X-Forwarded-Proto`, as Caddy does. Otherwise the dashboard may reject changes or show a wrong base URL.

@@ -1,0 +1,16 @@
+# Adds Caddy, which gets and renews the HTTPS certificate. Needs the ports 80 and 443.
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on: [plainstats]
+    command: caddy reverse-proxy --from ${PLAINSTATS_DOMAIN:?set it in the file .env} --to plainstats:8080
+    volumes:
+      - caddy:/data
+    ports:
+      - 80:80
+      - 443:443
+      - 443:443/udp
+
+volumes:
+  caddy:

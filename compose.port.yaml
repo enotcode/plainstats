@@ -1,0 +1,6 @@
+# Opens a port for a proxy that runs on the server itself, outside of Docker.
+services:
+  plainstats:
+    ports:
+      # Only on the server: Docker would open other ports in the firewall.
+      - 127.0.0.1:${PLAINSTATS_PORT:?set it in the file .env}:8080

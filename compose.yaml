@@ -1,0 +1,21 @@
+name: plainstats
+
+# Opens no ports on the server, so nothing can be in conflict. A proxy in the same Docker network
+# reaches it at plainstats:8080. See the README for the other ways to run it.
+services:
+  plainstats:
+    build: .
+    restart: unless-stopped
+    environment:
+      PLAINSTATS_USER: ${PLAINSTATS_USER:-admin}
+      PLAINSTATS_PASSWORD: ${PLAINSTATS_PASSWORD:?set it in the file .env}
+    volumes:
+      - data:/data
+    expose:
+      - 8080
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+volumes:
+  data:

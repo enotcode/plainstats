@@ -1,0 +1,22 @@
+FROM rust:1-alpine AS build
+WORKDIR /src
+COPY Cargo.toml Cargo.lock ./
+COPY src src
+COPY templates templates
+COPY assets assets
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/src/target,sharing=locked \
+    cargo build --release --locked && cp target/release/plainstats /plainstats
+RUN mkdir /data
+
+# Only the binary: it is linked statically and contains its assets.
+FROM scratch
+COPY --from=build /plainstats /plainstats
+COPY LICENSE assets/uplot.LICENSE /licenses/
+COPY --from=build --chown=1000:1000 /data /data
+# There is no /tmp for the temporary files that SQLite needs for large queries.
+ENV PLAINSTATS_ADDRESS=0.0.0.0:8080 PLAINSTATS_DATABASE=/data/plainstats.db SQLITE_TMPDIR=/data
+USER 1000:1000
+VOLUME /data
+EXPOSE 8080
+ENTRYPOINT ["/plainstats"]
