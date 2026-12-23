@@ -4,7 +4,7 @@ Lightweight self-hosted analytics for apps and games. One Rust binary, one SQLit
 
 Plainstats accepts events in the format of the [TelemetryDeck ingest API v3](https://docs.telemetrydeck.com/ingest/v3/), so it works with TelemetryDeck SDKs that use this version and support a custom server, such as [telemetrydeck-godot](https://github.com/enotcode/telemetrydeck-godot).
 
-**Status:** early development. It shows users, sessions and new installs per day, how often each event was sent and with which parameters, and events live as they arrive.
+**Status:** early development. It shows users, sessions and new installs per day, how often each event was sent and with which parameters, and events live as they arrive. See the [changelog](CHANGELOG.md) for what is new.
 
 ## Run it
 

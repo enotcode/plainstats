@@ -1,0 +1,52 @@
+# Changelog
+
+What is new for those who use Plainstats, the newest version first. The format follows [Keep a Changelog](https://keepachangelog.com).
+
+## [Unreleased]
+
+## [0.1.2]
+
+### Added
+
+- App icons from the App Store and Google Play, if the app has a link to its store page. The server gets them from there and keeps them.
+- Numbers in a breakdown, such as levels, can be listed in their order instead of by frequency.
+- Errors in the details of an app are shown next to their fields while you type. There are hints if the name is already in use or if there will be no icon.
+- `https://` is added to links to store pages.
+
+### Changed
+
+- The dashboard says "users" instead of "players", because it is not only for games.
+
+## [0.1.1]
+
+### Added
+
+- Events: how often each event was sent and by how many users, compared with the previous period.
+- A page for each event with charts per day, and a breakdown by any parameter.
+- Live can show only the events with one name.
+- `plainstats backup <file>` saves a copy of the database while the server is running.
+
+### Fixed
+
+- Plainstats does not start in Docker without a volume at `/data`, instead of losing data with the next deployment.
+- Slow pages no longer keep new events waiting.
+- Styles and scripts are up to date after an update, also behind a caching proxy such as Cloudflare.
+- Proxies are told not to add their own scripts to the dashboard.
+
+## [0.1.0]
+
+The first version.
+
+### Added
+
+- Accepts events in the format of the TelemetryDeck ingest API v3.
+- Overview: users, sessions and new installs per day.
+- Live: events as they arrive.
+- Apps with generated keys for the SDK.
+- A login, and light and dark themes.
+- A Docker image and a Compose setup.
+
+[Unreleased]: https://github.com/enotcode/plainstats/compare/v0.1.2...develop
+[0.1.2]: https://github.com/enotcode/plainstats/compare/v0.1.1...v0.1.2
+[0.1.1]: https://github.com/enotcode/plainstats/compare/v0.1.0...v0.1.1
+[0.1.0]: https://github.com/enotcode/plainstats/releases/tag/v0.1.0
