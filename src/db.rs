@@ -1,0 +1,220 @@
+use std::{
+    collections::HashMap,
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use rusqlite::{Connection, OptionalExtension, Row, params};
+use sha2::{Digest, Sha256};
+
+use crate::event::Event;
+
+/// Sent by SDKs when they run on a device for the first time.
+const NEW_INSTALL: &str = "TelemetryDeck.Acquisition.newInstallDetected";
+
+/// In milliseconds.
+pub const DAY: i64 = 24 * 60 * 60 * 1000;
+
+const SCHEMA: &str = "
+    CREATE TABLE IF NOT EXISTS settings (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS events (
+        id INTEGER PRIMARY KEY,
+        fingerprint BLOB NOT NULL UNIQUE,
+        app_id TEXT NOT NULL,
+        user TEXT NOT NULL,
+        session TEXT,
+        name TEXT,
+        received_at INTEGER NOT NULL,
+        stored_at INTEGER NOT NULL,
+        is_test INTEGER NOT NULL,
+        value REAL,
+        parameters TEXT NOT NULL
+    ) STRICT;
+    -- Has every column the overview counts, so SQLite does not read the much larger table.
+    CREATE INDEX IF NOT EXISTS events_for_counts ON events (app_id, is_test, received_at, name, user, session);
+    DROP INDEX IF EXISTS events_by_app;
+";
+
+pub struct Database {
+    connection: Connection,
+    salt: String,
+}
+
+pub struct StoredEvent {
+    pub id: i64,
+    pub app_id: String,
+    pub user: String,
+    pub session: Option<String>,
+    pub name: Option<String>,
+    pub received_at: i64,
+    pub is_test: bool,
+    pub value: Option<f64>,
+    pub parameters: String,
+}
+
+/// Which events to show. `None` means all.
+#[derive(Clone, Default)]
+pub struct Filter {
+    pub app_id: Option<String>,
+    pub is_test: Option<bool>,
+}
+
+/// Which events to count.
+#[derive(Clone)]
+pub struct Range {
+    pub app_ids: Vec<String>,
+    pub is_test: bool,
+    /// Milliseconds since 1970, `to` is not included.
+    pub from: i64,
+    pub to: i64,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct Counts {
+    pub players: i64,
+    pub sessions: i64,
+    pub installs: i64,
+}
+
+impl Database {
+    pub fn open(path: &str) -> rusqlite::Result<Self> {
+        let connection = Connection::open(path)?;
+        connection.pragma_update(None, "journal_mode", "WAL")?;
+        // Events are confirmed to the SDK after the commit, so a commit has to survive a power cut.
+        connection.pragma_update(None, "synchronous", "FULL")?;
+        connection.execute_batch(SCHEMA)?;
+
+        let stored = connection
+            .query_row("SELECT value FROM settings WHERE key = 'salt'", [], |row| row.get(0))
+            .optional()?;
+        let salt = match stored {
+            Some(salt) => salt,
+            None => {
+                let mut bytes = [0; 32];
+                getrandom::fill(&mut bytes).expect("the system provides random numbers");
+                let salt = hex::encode(bytes);
+                connection.execute("INSERT INTO settings (key, value) VALUES ('salt', ?1)", [&salt])?;
+                salt
+            }
+        };
+        Ok(Self { connection, salt })
+    }
+
+    /// Stores all events or none. Events that are already stored are skipped.
+    pub fn insert(&mut self, events: &[Event]) -> rusqlite::Result<()> {
+        let stored_at = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |time| time.as_millis() as i64);
+        // Two equal events in one batch are not a mistake: a game can send them in the same millisecond.
+        let mut repetitions: HashMap<&str, u32> = HashMap::new();
+        let transaction = self.connection.transaction()?;
+        {
+            let mut insert = transaction.prepare_cached(
+                "INSERT INTO events (fingerprint, app_id, user, session, name, received_at, stored_at, is_test, value, parameters)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (fingerprint) DO NOTHING",
+            )?;
+            for event in events {
+                let repetition = repetitions.entry(&event.source).or_default();
+                let fingerprint = Sha256::new()
+                    .chain_update(repetition.to_le_bytes())
+                    .chain_update(&event.source)
+                    .finalize();
+                *repetition += 1;
+                // Hashed again, so the database cannot be matched against identifiers from elsewhere.
+                let user = Sha256::new()
+                    .chain_update(&event.user)
+                    .chain_update(&self.salt)
+                    .finalize();
+                insert.execute(params![
+                    &fingerprint[..],
+                    event.app_id,
+                    hex::encode(user),
+                    event.session,
+                    event.name,
+                    event.received_at,
+                    stored_at,
+                    event.is_test,
+                    event.value,
+                    serde_json::Value::Object(event.parameters.clone()).to_string(),
+                ])?;
+            }
+        }
+        transaction.commit()
+    }
+
+    /// Events stored after the one with the given ID, the newest first.
+    pub fn latest(&self, filter: &Filter, after: i64, limit: u32) -> rusqlite::Result<Vec<StoredEvent>> {
+        self.connection
+            .prepare_cached(
+                "SELECT id, app_id, user, session, name, received_at, is_test, value, parameters FROM events
+                 WHERE id > ?1 AND (?2 IS NULL OR app_id = ?2) AND (?3 IS NULL OR is_test = ?3)
+                 ORDER BY id DESC LIMIT ?4",
+            )?
+            .query_map(params![after, filter.app_id, filter.is_test, limit], |row: &Row| {
+                Ok(StoredEvent {
+                    id: row.get(0)?,
+                    app_id: row.get(1)?,
+                    user: row.get(2)?,
+                    session: row.get(3)?,
+                    name: row.get(4)?,
+                    received_at: row.get(5)?,
+                    is_test: row.get(6)?,
+                    value: row.get(7)?,
+                    parameters: row.get(8)?,
+                })
+            })?
+            .collect()
+    }
+
+    pub fn app_ids(&self) -> rusqlite::Result<Vec<String>> {
+        self.connection
+            .prepare_cached("SELECT DISTINCT app_id FROM events ORDER BY app_id")?
+            .query_map([], |row| row.get(0))?
+            .collect()
+    }
+
+    /// Counts for the whole range. Not the sum of the days: a player can come back on another day.
+    pub fn totals(&self, range: &Range) -> rusqlite::Result<Counts> {
+        let days = self.count(range, "0")?;
+        Ok(days.first().map_or_else(Counts::default, |(_, counts)| *counts))
+    }
+
+    /// Counts per day in UTC, as days since 1970. Days without events are left out.
+    pub fn daily(&self, range: &Range) -> rusqlite::Result<Vec<(i64, Counts)>> {
+        self.count(range, &format!("received_at / {DAY}"))
+    }
+
+    fn count(&self, range: &Range, group: &str) -> rusqlite::Result<Vec<(i64, Counts)>> {
+        // A list of apps, even if it has all of them, lets SQLite use the index for the dates too.
+        self.connection
+            .prepare_cached(&format!(
+                "SELECT {group} AS day, count(DISTINCT user), count(DISTINCT session), count(*) FILTER (WHERE name = ?5)
+                 FROM events
+                 WHERE app_id IN (SELECT value FROM json_each(?1)) AND is_test = ?2
+                   AND received_at >= ?3 AND received_at < ?4
+                 GROUP BY day ORDER BY day"
+            ))?
+            .query_map(
+                params![
+                    serde_json::Value::from(range.app_ids.clone()).to_string(),
+                    range.is_test,
+                    range.from,
+                    range.to,
+                    NEW_INSTALL
+                ],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        Counts {
+                            players: row.get(1)?,
+                            sessions: row.get(2)?,
+                            installs: row.get(3)?,
+                        },
+                    ))
+                },
+            )?
+            .collect()
+    }
+}

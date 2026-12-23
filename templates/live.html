@@ -1,0 +1,37 @@
+{% extends "base.html" %}
+{% block title %}Live events{% endblock %}
+{% block heading %}Live events{% endblock %}
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+  <script src="/assets/htmx.js" defer></script>{% endblock %}
+{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}">Overview</a>
+          <a class="nav" href="/live" aria-current="page">Live events</a>{% endblock %}
+{% block fields %}
+        <label class="text-sm">Mode
+          <select name="mode" class="field">
+            <option value="">All events</option>
+            <option value="production"{% if mode == "production" %} selected{% endif %}>Production</option>
+            <option value="test"{% if mode == "test" %} selected{% endif %}>Test</option>
+          </select>
+        </label>
+{% endblock %}
+{% block content %}
+    <div class="feed mt-4 overflow-x-auto">
+      <table class="w-full text-left text-sm">
+        <thead class="text-muted">
+          <tr>
+            <th class="cell font-normal">Time (UTC)</th>
+            <th class="cell w-full font-normal">Event</th>
+            <th class="cell text-right font-normal">Value</th>
+            <th class="cell font-normal">User</th>
+            <th class="cell font-normal">Session</th>
+            <th class="cell font-normal">App</th>
+          </tr>
+        </thead>
+        <tbody>{% include "rows.html" %}</tbody>
+      </table>
+      <div class="empty py-16">
+        <p class="text-lg font-semibold">No events yet</p>
+        <p class="mt-1 max-w-prose text-muted">Set the base URL of your SDK to this server and the namespace to <code class="text-ink">{{ namespace }}</code>. New events appear here within two seconds.</p>
+      </div>
+    </div>
+{% endblock %}

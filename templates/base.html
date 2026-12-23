@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>{% block title %}{% endblock %} · Plainstats</title>
+  <link rel="icon" href="/assets/favicon.svg">
+  <link rel="stylesheet" href="/assets/app.css">
+  {% block head %}{% endblock %}
+</head>
+<body class="bg-page text-ink">
+  <main class="mx-auto max-w-6xl px-4 py-8 sm:px-8">
+    <header class="flex flex-wrap items-end justify-between gap-6 border-b-2 border-ink pb-5">
+      <div>
+        <nav class="flex gap-5">
+          <span class="font-semibold">Plainstats</span>
+          {% block nav %}{% endblock %}
+        </nav>
+        <h1 class="mt-1 text-4xl font-bold tracking-tight">{% block heading %}{% endblock %}</h1>
+      </div>
+      <form class="flex flex-wrap items-end gap-3" method="get">
+        {% include "app_field.html" %}
+        {% block fields %}{% endblock %}
+        <button class="rounded bg-ink px-4 py-2 text-sm font-semibold text-page hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Apply</button>
+      </form>
+    </header>
+
+    {% block content %}{% endblock %}
+  </main>
+</body>
+</html>

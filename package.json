@@ -1,0 +1,11 @@
+{
+  "private": true,
+  "description": "Only needed to change the styles: the result is committed to assets/.",
+  "scripts": {
+    "css": "tailwindcss -i styles/app.css -o assets/app.css --minify"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "4.3.5",
+    "tailwindcss": "4.3.5"
+  }
+}

@@ -1,0 +1,36 @@
+@import "tailwindcss" source("../templates");
+@import "./uplot.css";
+
+@theme {
+  --color-page: light-dark(#fbfcfa, #14191a);
+  --color-ink: light-dark(#172022, #e6ecea);
+  --color-muted: light-dark(#5b6a6c, #93a3a4);
+  --color-line: light-dark(#dde4e1, #2b3536);
+  --color-accent: light-dark(#0b7a63, #45c7a6);
+  --color-test: light-dark(#ffe08a, #5c4a12);
+}
+
+:root {
+  color-scheme: light dark;
+}
+
+@utility cell {
+  @apply px-3 py-2 first:pl-0 last:pr-0;
+}
+
+@utility field {
+  @apply mt-1 block rounded border border-muted bg-page px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-accent;
+}
+
+@utility nav {
+  @apply text-muted underline-offset-4 hover:text-accent aria-[current=page]:text-ink aria-[current=page]:underline focus-visible:outline-2 focus-visible:outline-accent;
+}
+
+@utility link {
+  @apply text-accent underline underline-offset-4 focus-visible:outline-2 focus-visible:outline-accent;
+}
+
+.feed:has(.event) .empty,
+.feed:not(:has(.event)) thead {
+  display: none;
+}
