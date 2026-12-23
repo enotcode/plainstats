@@ -238,12 +238,16 @@ async fn run(app: App, is_manual: bool) {
     progress.failure = result.err().map(|error| (error, Instant::now()));
 }
 
-/// Makes the backups that are due, as long as the server runs.
-pub async fn keep_schedule(app: App) {
+/// Removes interrupted copies before the server accepts backup requests.
+pub async fn clean_up(app: &App) {
     let place = directory(&app.config.database);
     if let Err(error) = blocking_result(move || remove_unfinished(&place).map_err(|error| error.to_string())).await {
         eprintln!("Deleting an unfinished backup failed: {error}");
     }
+}
+
+/// Makes the backups that are due, as long as the server runs.
+pub async fn keep_schedule(app: App) {
     let mut interval = tokio::time::interval(CHECK_EVERY);
     loop {
         interval.tick().await;
@@ -531,6 +535,32 @@ mod tests {
     fn left(place: &FilePath) -> Vec<Backup> {
         let left = list(&place.join("backups")).unwrap();
         left.into_iter().map(|(backup, _)| backup).collect()
+    }
+
+    #[tokio::test]
+    async fn startup_cleanup_finishes_before_a_manual_backup() {
+        let (place, database) = new_place("startup-cleanup");
+        let old = backup(DAY, true).name();
+        let unfinished = place.join("backups").join(format!("{old}{UNFINISHED}"));
+        let journal = place.join("backups").join(format!("{old}{UNFINISHED}-journal"));
+        fs::write(&unfinished, "interrupted").unwrap();
+        fs::write(&journal, "journal").unwrap();
+        let app = App::new(crate::Config {
+            address: String::new(),
+            database,
+            user: "me".into(),
+            password: "secret".into(),
+        })
+        .unwrap();
+
+        clean_up(&app).await;
+        assert!(!unfinished.exists());
+        assert!(!journal.exists());
+        run(app.clone(), true).await;
+        assert!(progress(&app).failure.is_none());
+        assert_eq!(left(&place).len(), 1);
+        drop(app);
+        fs::remove_dir_all(place).unwrap();
     }
 
     #[test]
