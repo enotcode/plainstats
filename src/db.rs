@@ -1,9 +1,10 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
+use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
 use crate::event::Event;
@@ -18,6 +19,12 @@ const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS settings (
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS apps (
+        id TEXT PRIMARY KEY,
+        namespace TEXT NOT NULL,
+        name TEXT NOT NULL,
+        store_url TEXT NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY,
@@ -35,6 +42,9 @@ const SCHEMA: &str = "
     -- Has every column the overview counts, so SQLite does not read the much larger table.
     CREATE INDEX IF NOT EXISTS events_for_counts ON events (app_id, is_test, received_at, name, user, session);
     DROP INDEX IF EXISTS events_by_app;
+    -- Older versions accepted events without knowing their apps.
+    INSERT INTO apps (id, namespace, name, store_url)
+        SELECT DISTINCT app_id, 'default', app_id, '' FROM events WHERE NOT EXISTS (SELECT 1 FROM apps);
 ";
 
 pub struct Database {
@@ -42,9 +52,28 @@ pub struct Database {
     salt: String,
 }
 
+/// What can be changed about an app.
+#[derive(Deserialize, Default)]
+pub struct AppDetails {
+    pub namespace: String,
+    pub name: String,
+    /// May be empty.
+    #[serde(default)]
+    pub store_url: String,
+}
+
+pub struct RegisteredApp {
+    pub id: String,
+    pub namespace: String,
+    pub name: String,
+    pub store_url: String,
+    /// Milliseconds since 1970.
+    pub last_event: Option<i64>,
+}
+
 pub struct StoredEvent {
     pub id: i64,
-    pub app_id: String,
+    pub app: String,
     pub user: String,
     pub session: Option<String>,
     pub name: Option<String>,
@@ -148,14 +177,15 @@ impl Database {
     pub fn latest(&self, filter: &Filter, after: i64, limit: u32) -> rusqlite::Result<Vec<StoredEvent>> {
         self.connection
             .prepare_cached(
-                "SELECT id, app_id, user, session, name, received_at, is_test, value, parameters FROM events
-                 WHERE id > ?1 AND (?2 IS NULL OR app_id = ?2) AND (?3 IS NULL OR is_test = ?3)
-                 ORDER BY id DESC LIMIT ?4",
+                "SELECT events.id, apps.name, user, session, events.name, received_at, is_test, value, parameters
+                 FROM events JOIN apps ON apps.id = app_id
+                 WHERE events.id > ?1 AND (?2 IS NULL OR app_id = ?2) AND (?3 IS NULL OR is_test = ?3)
+                 ORDER BY events.id DESC LIMIT ?4",
             )?
             .query_map(params![after, filter.app_id, filter.is_test, limit], |row: &Row| {
                 Ok(StoredEvent {
                     id: row.get(0)?,
-                    app_id: row.get(1)?,
+                    app: row.get(1)?,
                     user: row.get(2)?,
                     session: row.get(3)?,
                     name: row.get(4)?,
@@ -168,11 +198,74 @@ impl Database {
             .collect()
     }
 
-    pub fn app_ids(&self) -> rusqlite::Result<Vec<String>> {
+    /// All apps by name.
+    pub fn apps(&self) -> rusqlite::Result<Vec<RegisteredApp>> {
         self.connection
-            .prepare_cached("SELECT DISTINCT app_id FROM events ORDER BY app_id")?
-            .query_map([], |row| row.get(0))?
+            .prepare_cached(
+                "SELECT id, namespace, name, store_url, nullif(max(
+                    ifnull((SELECT max(received_at) FROM events WHERE app_id = apps.id AND is_test = 0), 0),
+                    ifnull((SELECT max(received_at) FROM events WHERE app_id = apps.id AND is_test = 1), 0)
+                 ), 0)
+                 FROM apps ORDER BY name COLLATE NOCASE, id",
+            )?
+            .query_map([], |row| {
+                Ok(RegisteredApp {
+                    id: row.get(0)?,
+                    namespace: row.get(1)?,
+                    name: row.get(2)?,
+                    store_url: row.get(3)?,
+                    last_event: row.get(4)?,
+                })
+            })?
             .collect()
+    }
+
+    pub fn add_app(&self, id: &str, details: &AppDetails) -> rusqlite::Result<()> {
+        self.connection.execute(
+            "INSERT INTO apps (id, namespace, name, store_url) VALUES (?1, ?2, ?3, ?4)",
+            [id, &details.namespace, &details.name, &details.store_url],
+        )?;
+        Ok(())
+    }
+
+    /// Returns false if there is no such app.
+    pub fn update_app(&self, id: &str, details: &AppDetails) -> rusqlite::Result<bool> {
+        let updated = self.connection.execute(
+            "UPDATE apps SET namespace = ?2, name = ?3, store_url = ?4 WHERE id = ?1",
+            [id, &details.namespace, &details.name, &details.store_url],
+        )?;
+        Ok(updated > 0)
+    }
+
+    /// Deletes an app and its events. Returns false if there is no app with this ID and name.
+    pub fn delete_app(&mut self, id: &str, name: &str) -> rusqlite::Result<bool> {
+        let transaction = self.connection.transaction()?;
+        let deleted = transaction.execute("DELETE FROM apps WHERE id = ?1 AND name = ?2", [id, name])?;
+        if deleted > 0 {
+            transaction.execute("DELETE FROM events WHERE app_id = ?1", [id])?;
+        }
+        transaction.commit()?;
+        Ok(deleted > 0)
+    }
+
+    pub fn count_events(&self, app_id: &str) -> rusqlite::Result<i64> {
+        self.connection
+            .prepare_cached("SELECT count(*) FROM events WHERE app_id = ?1")?
+            .query_row([app_id], |row| row.get(0))
+    }
+
+    /// An app of the events that is not registered.
+    pub fn unknown_app(&self, events: &[Event]) -> rusqlite::Result<Option<String>> {
+        let ids: HashSet<&str> = events.iter().map(|event| event.app_id.as_str()).collect();
+        let mut find = self
+            .connection
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM apps WHERE id = ?1)")?;
+        for id in ids {
+            if !find.query_row([id], |row| row.get::<_, bool>(0))? {
+                return Ok(Some(id.to_owned()));
+            }
+        }
+        Ok(None)
     }
 
     /// Counts for the whole range. Not the sum of the days: a player can come back on another day.

@@ -8,6 +8,7 @@
   --color-muted: light-dark(#5b6a6c, #93a3a4);
   --color-line: light-dark(#dde4e1, #2b3536);
   --color-accent: light-dark(#0b7a63, #45c7a6);
+  --color-danger: light-dark(#b3261e, #ff9a8d);
   --color-test: light-dark(#ffe08a, #5c4a12);
 }
 
@@ -64,6 +65,26 @@
   & a[aria-current]::after {
     @apply mr-0.5 h-3 w-1.5 shrink-0 -translate-y-0.5 rotate-45 border-r-2 border-b-2 border-accent content-[""];
   }
+}
+
+@utility field {
+  @apply mt-1.5 block w-full rounded border border-muted bg-raised px-3 py-2 text-base text-ink placeholder:text-muted focus-visible:outline-2 focus-visible:outline-accent;
+}
+
+@utility button {
+  @apply inline-block cursor-pointer rounded border border-transparent bg-ink px-4 py-2 text-base font-semibold text-page hover:opacity-85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent;
+}
+
+@utility button-quiet {
+  @apply cursor-pointer rounded px-4 py-2 text-base font-semibold text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent;
+}
+
+@utility dialog {
+  @apply m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-page p-6 text-ink shadow-2xl backdrop:bg-black/50 sm:p-8;
+}
+
+@utility copy {
+  @apply min-w-18 shrink-0 cursor-pointer rounded border border-line px-2 py-1 text-xs hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-accent;
 }
 
 @utility link {

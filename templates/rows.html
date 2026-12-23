@@ -14,6 +14,6 @@
   <td class="cell text-right tabular-nums">{{ row.value }}</td>
   <td class="cell font-mono text-xs/5 max-sm:hidden">{{ row.user }}</td>
   <td class="cell font-mono text-xs/5 max-sm:hidden">{{ row.session }}</td>
-  <td class="cell font-mono text-xs/5 whitespace-nowrap max-sm:hidden">{{ row.app }}</td>
+  <td class="cell max-sm:hidden"><span class="block max-w-40 truncate" title="{{ row.app }}">{{ row.app }}</span></td>
 </tr>
 {% endfor %}

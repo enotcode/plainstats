@@ -29,6 +29,11 @@ pub fn is_valid_name(text: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
+/// The path /v3/w/ is a different API in the TelemetryDeck protocol.
+pub fn is_valid_namespace(text: &str) -> bool {
+    is_valid_name(text) && text != "w"
+}
+
 /// Parses a batch. As in the original API, a single invalid event rejects all of them.
 pub fn parse_batch(body: &[u8]) -> Result<Vec<Event>, String> {
     let events: Vec<Value> = serde_json::from_slice(body).map_err(|error| format!("expected a JSON array: {error}"))?;

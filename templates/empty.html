@@ -1,0 +1,16 @@
+{# The place where a chart will be: its bars, but pale. The newest ones show what is missing. #}
+{% macro art(kind) %}
+      <svg class="h-40 w-full mask-l-from-50% mask-l-to-100% sm:h-52" viewBox="{% if kind == "apps" %}0{% else if kind == "waiting" %}-38{% else %}-76{% endif %} 0 1088 160" preserveAspectRatio="xMaxYMax slice" aria-hidden="true">
+        {% for height in [52, 70, 61, 84, 96, 78, 64, 72, 90, 81, 102, 118, 95, 76, 88, 99, 83, 110, 126, 104, 86, 93, 108, 97, 121, 137, 112, 94, 103, 116] %}
+        {% if kind == "quiet" %}<rect class="fill-line" x="{{ loop.index0 * 34 }}" y="154" width="26" height="6" rx="3"/>
+        {% else %}<rect class="{% if kind == "test" && loop.index0 > 26 %}fill-test{% else %}fill-line{% endif %}" x="{{ loop.index0 * 34 }}" y="{{ 160 - height }}" width="26" height="{{ height }}" rx="3"/>{% endif %}
+        {% endfor %}
+        {% if kind == "apps" %}
+        <rect class="fill-none stroke-accent" x="1029" y="25" width="50" height="134" rx="4" stroke-width="2" stroke-dasharray="6 5"/>
+        <path class="stroke-accent" d="M1054 82v20M1044 92h20" stroke-width="2.5" stroke-linecap="round"/>
+        {% else if kind == "waiting" %}
+        <rect class="fill-accent motion-safe:animate-pulse" x="1024" y="136" width="26" height="24" rx="3"/>
+        {% endif %}
+      </svg>
+      <div class="border-t border-line"></div>
+{% endmacro %}

@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% import "empty.html" as empty %}
+{% block title %}My apps{% endblock %}
+{% block nav %}<a class="nav" href="/">Overview</a>
+          <a class="nav" href="/live">Live events</a>
+          <a class="nav" href="/apps" aria-current="page">My apps</a>{% endblock %}
+{% block head %}<script src="/assets/apps.js" defer></script>{% endblock %}
+{% block content %}
+    {% if groups.is_empty() %}
+    <h1 class="sr-only">My apps</h1>
+    {% include "no_apps.html" %}
+    {% else %}
+    <div class="flex items-center justify-between gap-4">
+      <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">My apps</h1>
+      <a class="button" href="/apps?dialog=add" data-opens="add-app">Add app</a>
+    </div>
+    {% for group in groups %}
+    <section class="mt-10">
+      <h2 class="text-sm text-muted wrap-anywhere">{{ group.namespace }}</h2>
+      <ul class="mt-2 border-b border-line">
+        {% for app in group.apps %}
+        <li class="grid gap-x-8 gap-y-1 border-t border-line py-4 md:grid-cols-[minmax(0,1fr)_auto_13rem] md:items-center">
+          <a class="text-lg font-semibold underline-offset-4 wrap-anywhere hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent" href="/apps/{{ app.id|urlencode_strict }}">{{ app.name }}</a>
+          <span class="flex items-center gap-3"><code class="font-mono text-xs wrap-anywhere">{{ app.id }}</code><button type="button" class="copy" data-copy="{{ app.id }}" aria-label="Copy the app ID of {{ app.name }}" hidden>Copy</button></span>
+          <span class="text-sm whitespace-nowrap text-muted tabular-nums md:text-right">{% if app.last_event.is_empty() %}No events yet{% else %}Last event {{ app.last_event }}{% endif %}</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% endfor %}
+    {% endif %}
+
+    <dialog class="dialog" id="add-app" aria-labelledby="add-app-title" closedby="any"{% if adding %} open{% endif %}>
+      <form class="grid gap-5" method="post" action="/apps">
+        <h2 class="text-xl font-semibold tracking-tight" id="add-app-title">Add app</h2>
+        {% if !error.is_empty() %}<p class="text-sm text-danger" role="alert">{{ error }}</p>{% endif %}
+        {% include "app_fields.html" %}
+        <div class="mt-1 flex gap-3">
+          <button class="button">Add app</button>
+          <button class="button-quiet" formmethod="dialog" formnovalidate>Cancel</button>
+        </div>
+      </form>
+    </dialog>
+{% endblock %}

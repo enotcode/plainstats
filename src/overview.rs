@@ -12,8 +12,8 @@ use time::{OffsetDateTime, macros::format_description};
 
 use crate::{
     App,
-    db::{Counts, DAY, Range},
-    web::respond,
+    db::{Counts, DAY, Range, RegisteredApp},
+    web::{app_name, app_with_keys, has_events, respond},
 };
 
 const PERIODS: [i64; 4] = [7, 30, 90, 365];
@@ -43,19 +43,25 @@ struct DayView {
 #[derive(Template)]
 #[template(path = "overview.html")]
 struct OverviewPage {
-    apps: Vec<String>,
-    namespace: String,
+    apps: Vec<RegisteredApp>,
     app: String,
     is_test: bool,
     days: i64,
     totals: [Total; 3],
     /// The newest first. Empty if there are no events.
     rows: Vec<DayView>,
+    /// One of the selected apps has events, but maybe not in this period.
+    has_events: bool,
+    app_with_keys: String,
     /// There are events in this period, but only in the other mode.
     other_mode_has_events: bool,
 }
 
 impl OverviewPage {
+    fn app_name(&self) -> &str {
+        app_name(&self.apps, &self.app)
+    }
+
     /// The rest of a link that changes the app.
     fn other_filters(&self) -> String {
         let mode = if self.is_test { "test" } else { "production" };
@@ -79,10 +85,10 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
     let selected = parameters.app.clone();
     let result = app
         .query(move |database| {
-            let apps = database.app_ids()?;
+            let apps = database.apps()?;
             let range = Range {
                 app_ids: if selected.is_empty() {
-                    apps.clone()
+                    apps.iter().map(|app| app.id.clone()).collect()
                 } else {
                     vec![selected]
                 },
@@ -113,8 +119,9 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
 
     respond(
         result.map(|(apps, totals, previous, daily, other_mode_has_events)| OverviewPage {
+            has_events: has_events(&apps, &parameters.app),
+            app_with_keys: app_with_keys(&apps, &parameters.app),
             apps,
-            namespace: app.config.namespace.clone(),
             app: parameters.app,
             is_test,
             days,
@@ -166,7 +173,7 @@ fn rows(first_day: i64, today: i64, daily: Vec<(i64, Counts)>) -> Vec<DayView> {
 }
 
 /// 1234567 as "1,234,567".
-fn grouped(number: i64) -> String {
+pub fn grouped(number: i64) -> String {
     let digits = number.to_string();
     let mut text = String::new();
     for (index, digit) in digits.chars().enumerate() {

@@ -1,0 +1,9 @@
+        <label class="block text-sm font-semibold">Namespace
+          <input class="field font-normal" name="namespace" value="{{ form.namespace }}" required maxlength="100" pattern="[A-Za-z0-9._\-]+" title="Letters, digits, '.', '_' and '-'" placeholder="com.example" autocomplete="off" autocapitalize="none" spellcheck="false">
+        </label>
+        <label class="block text-sm font-semibold">App name
+          <input class="field font-normal" name="name" value="{{ form.name }}" required maxlength="100" autocomplete="off"{% if !form.namespace.is_empty() %} autofocus{% endif %}>
+        </label>
+        <label class="block text-sm font-semibold">Store page <span class="font-normal text-muted">(optional)</span>
+          <input class="field font-normal" name="store_url" type="url" value="{{ form.store_url }}" maxlength="500" pattern="https?://.+" title="An address that starts with https://" placeholder="https://" autocomplete="off">
+        </label>

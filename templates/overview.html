@@ -1,11 +1,19 @@
 {% extends "base.html" %}
+{% import "empty.html" as empty %}
 {% block title %}Overview{% endblock %}
-{% block heading %}Overview{% endblock %}
-{% block head %}<script src="/assets/uplot.js" defer></script>
+{% block head %}<script src="/assets/filters.js" defer></script>
+  <script src="/assets/uplot.js" defer></script>
   <script src="/assets/overview.js" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/" aria-current="page">Overview</a>
-          <a class="nav" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}">Live events</a>{% endblock %}
-{% block filters %}
+          <a class="nav" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}">Live events</a>
+          <a class="nav" href="/apps">My apps</a>{% endblock %}
+{% block content %}
+    <h1 class="sr-only">Overview</h1>
+    {% if apps.is_empty() %}
+    {% include "no_apps.html" %}
+    {% else %}
+    <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-2xl font-semibold tracking-tight sm:text-3xl" role="group" aria-label="Filters">
+      {% include "app_menu.html" %}
       <details class="menu" name="filter">
         <summary aria-label="Mode: {% if is_test %}test{% else %}production{% endif %} events">{% if is_test %}test{% else %}production{% endif %} events</summary>
         <div>
@@ -22,21 +30,30 @@
           </div>
         </details>
       </div>
-{% endblock %}
-{% block content %}
-    {% if rows.is_empty() %}
-    <div class="py-16">
-      {% if apps.is_empty() %}
-      <p class="text-lg font-semibold">No events yet</p>
-      <p class="mt-1 max-w-prose text-muted">Set the base URL of your SDK to this server and the namespace to <code class="text-ink">{{ namespace }}</code>. New events appear under <a class="link" href="/live">Live events</a> first.</p>
-      {% else if other_mode_has_events %}
-      <p class="text-lg font-semibold">{% if is_test %}No test events{% else %}Only test events{% endif %} in the last {{ days }} days</p>
-      <p class="mt-1 text-muted"><a class="link" href="/?app={{ app|urlencode }}&amp;days={{ days }}&amp;mode={% if is_test %}production{% else %}test{% endif %}">Show {% if is_test %}production{% else %}test{% endif %} events</a></p>
-      {% else %}
-      <p class="text-lg font-semibold">No events in the last {{ days }} days</p>
-      <p class="mt-1 text-muted">Choose a longer period or another app.</p>
-      {% endif %}
     </div>
+    {% if rows.is_empty() %}
+    <section class="mt-10 sm:mt-14">
+      {% if other_mode_has_events %}
+      {% if is_test %}{% call empty::art("quiet") %}{% endcall %}{% else %}{% call empty::art("test") %}{% endcall %}{% endif %}
+      <h2 class="mt-8 text-xl font-semibold tracking-tight">{% if is_test %}No test events{% else %}Only test events{% endif %} in the last {{ days }} days</h2>
+      <p class="mt-2 max-w-prose text-muted">Test events are counted separately, so your own testing does not change the numbers.</p>
+      <a class="button mt-6" href="/?app={{ app|urlencode }}&amp;days={{ days }}&amp;mode={% if is_test %}production{% else %}test{% endif %}">Show {% if is_test %}production{% else %}test{% endif %} events</a>
+      {% else if !has_events %}
+      {% call empty::art("waiting") %}{% endcall %}
+      <h2 class="mt-8 text-xl font-semibold tracking-tight">No events yet</h2>
+      <p class="mt-2 max-w-prose text-muted">Copy the keys into your SDK and start the app. The first event appears under <a class="link" href="/live">Live events</a> within seconds.</p>
+      <a class="button mt-6" href="/apps{% if !app_with_keys.is_empty() %}/{{ app_with_keys|urlencode_strict }}{% endif %}">Show keys</a>
+      {% else %}
+      {% call empty::art("quiet") %}{% endcall %}
+      <h2 class="mt-8 text-xl font-semibold tracking-tight">No events in the last {{ days }} days</h2>
+      {% if days != 365 %}
+      <p class="mt-2 text-muted">Older ones may show up in a longer period.</p>
+      <a class="button mt-6" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days=365">Show 365 days</a>
+      {% else %}
+      <p class="mt-2 text-muted">The last ones are older than that.</p>
+      {% endif %}
+      {% endif %}
+    </section>
     {% else %}
     <div class="mt-10 grid gap-x-12 gap-y-12 sm:mt-14 md:grid-cols-2">
       {% for total in totals %}
@@ -75,5 +92,6 @@
         </table>
       </div>
     </details>
+    {% endif %}
     {% endif %}
 {% endblock %}

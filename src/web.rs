@@ -1,7 +1,7 @@
 use askama::Template;
 use axum::{
     extract::{Query, Request, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, Method, StatusCode, header},
     middleware::Next,
     response::{Html, IntoResponse, Response},
 };
@@ -13,7 +13,7 @@ use time::{OffsetDateTime, macros::format_description};
 
 use crate::{
     App,
-    db::{Filter, StoredEvent},
+    db::{Filter, RegisteredApp, StoredEvent},
 };
 
 const ROW_LIMIT: u32 = 200;
@@ -39,15 +39,31 @@ pub async fn protect(State(app): State<App>, request: Request, next: Next) -> Re
         )];
         return (StatusCode::UNAUTHORIZED, challenge, "Password required").into_response();
     }
+    // Browsers add the login to requests from other websites too.
+    if request.method() != Method::GET && !is_same_origin(request.headers()) {
+        return (StatusCode::FORBIDDEN, "Requests from other websites are not allowed").into_response();
+    }
     let mut response = next.run(request).await;
     let headers = response.headers_mut();
     headers.insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("default-src 'self'; frame-ancestors 'none'; base-uri 'none'"),
+        HeaderValue::from_static("default-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"),
     );
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     response
+}
+
+fn is_same_origin(headers: &HeaderMap) -> bool {
+    let get = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
+    match get("sec-fetch-site") {
+        Some(site) => site == "same-origin",
+        // Browsers leave it out without HTTPS.
+        None => {
+            let origin = get("origin").and_then(|origin| Some(origin.split_once("://")?.1));
+            origin.is_some() && origin == get("host")
+        }
+    }
 }
 
 #[derive(Deserialize, Default)]
@@ -71,6 +87,15 @@ impl Parameters {
     }
 }
 
+/// In UTC, from milliseconds since 1970.
+pub fn format_time(time: i64) -> String {
+    let format = format_description!("[month repr:short] [day] [hour]:[minute]:[second]");
+    OffsetDateTime::from_unix_timestamp(time.div_euclid(1000))
+        .ok()
+        .and_then(|time| time.format(&format).ok())
+        .unwrap_or_default()
+}
+
 struct RowView {
     time: String,
     name: String,
@@ -85,16 +110,12 @@ struct RowView {
 impl From<StoredEvent> for RowView {
     fn from(event: StoredEvent) -> Self {
         let short = |text: &str| text.chars().take(8).collect::<String>();
-        let format = format_description!("[month repr:short] [day] [hour]:[minute]:[second]");
         let parameters: serde_json::Map<String, serde_json::Value> =
             serde_json::from_str(&event.parameters).unwrap_or_default();
         Self {
-            time: OffsetDateTime::from_unix_timestamp(event.received_at.div_euclid(1000))
-                .ok()
-                .and_then(|time| time.format(&format).ok())
-                .unwrap_or_default(),
+            time: format_time(event.received_at),
             name: event.name.unwrap_or_else(|| "(no name)".into()),
-            app: short(&event.app_id),
+            app: event.app,
             user: short(&event.user),
             session: event.session.as_deref().map(short).unwrap_or_default(),
             is_test: event.is_test,
@@ -113,8 +134,9 @@ impl From<StoredEvent> for RowView {
 #[derive(Template)]
 #[template(path = "live.html")]
 struct LivePage {
-    apps: Vec<String>,
-    namespace: String,
+    has_events: bool,
+    app_with_keys: String,
+    apps: Vec<RegisteredApp>,
     app: String,
     /// "test", "production" or empty for both.
     mode: &'static str,
@@ -125,6 +147,10 @@ struct LivePage {
 }
 
 impl LivePage {
+    fn app_name(&self) -> &str {
+        app_name(&self.apps, &self.app)
+    }
+
     /// The rest of a link that changes the app.
     fn other_filters(&self) -> String {
         format!("&mode={}", self.mode)
@@ -146,11 +172,12 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
     let filter = parameters.filter();
     let filter_mode = filter.is_test;
     let result = app
-        .query(move |database| Ok((database.app_ids()?, database.latest(&filter, 0, ROW_LIMIT)?)))
+        .query(move |database| Ok((database.apps()?, database.latest(&filter, 0, ROW_LIMIT)?)))
         .await;
     respond(result.map(|(apps, events)| LivePage {
+        has_events: has_events(&apps, &parameters.app),
+        app_with_keys: app_with_keys(&apps, &parameters.app),
         apps,
-        namespace: app.config.namespace.clone(),
         app: parameters.app,
         mode: match filter_mode {
             Some(true) => "test",
@@ -200,6 +227,13 @@ pub async fn uplot() -> impl IntoResponse {
     )
 }
 
+pub async fn apps_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../assets/apps.js"),
+    )
+}
+
 pub async fn filters_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
@@ -219,6 +253,32 @@ pub async fn favicon() -> impl IntoResponse {
         [(header::CONTENT_TYPE, "image/svg+xml")],
         include_str!("../assets/favicon.svg"),
     )
+}
+
+/// The name of the app with this ID, or of the choice of all apps.
+pub fn app_name<'a>(apps: &'a [RegisteredApp], id: &'a str) -> &'a str {
+    if id.is_empty() {
+        return "All apps";
+    }
+    apps.iter().find(|app| app.id == id).map_or(id, |app| &app.name)
+}
+
+/// Whether the app with this ID has events, or any app if it is empty.
+pub fn has_events(apps: &[RegisteredApp], id: &str) -> bool {
+    apps.iter()
+        .any(|app| (id.is_empty() || app.id == id) && app.last_event.is_some())
+}
+
+/// The ID of the app to show the keys of, or empty if there are several.
+pub fn app_with_keys(apps: &[RegisteredApp], id: &str) -> String {
+    match apps {
+        [app] => app.id.clone(),
+        _ => apps
+            .iter()
+            .find(|app| app.id == id)
+            .map(|app| app.id.clone())
+            .unwrap_or_default(),
+    }
 }
 
 pub fn respond<T: Template>(page: Result<T, String>) -> Response {

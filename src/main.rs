@@ -13,7 +13,6 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let database = Database::open(&config.database)?;
     let listener = tokio::net::TcpListener::bind(&config.address).await?;
     println!("Dashboard: http://{}/", listener.local_addr()?);
-    println!("Accepting events for the namespace '{}'", config.namespace);
 
     axum::serve(listener, router(App::new(config, database)))
         .with_graceful_shutdown(shutdown())

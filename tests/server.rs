@@ -4,7 +4,11 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use base64::{Engine, prelude::BASE64_STANDARD};
-use plainstats::{App, Config, db::Database, router};
+use plainstats::{
+    App, Config,
+    db::{AppDetails, Database},
+    router,
+};
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
 use tower::ServiceExt;
@@ -13,10 +17,18 @@ fn server() -> Router {
     let config = Config {
         address: String::new(),
         database: String::new(),
-        namespace: "com.example".into(),
         password: "secret".into(),
     };
-    router(App::new(config, Database::open(":memory:").unwrap()))
+    let database = Database::open(":memory:").unwrap();
+    for (id, name) in [("ABC", "First game"), ("OTHER", "Second game")] {
+        let details = AppDetails {
+            namespace: "com.example".into(),
+            name: name.into(),
+            store_url: String::new(),
+        };
+        database.add_app(id, &details).unwrap();
+    }
+    router(App::new(config, database))
 }
 
 fn event(name: &str) -> Value {
@@ -52,6 +64,27 @@ async fn open(server: &Router, path: &str) -> String {
     body
 }
 
+/// Submits a form of the dashboard. Returns the status and where it leads, or the page.
+async fn post(server: &Router, path: &str, form: &str) -> (StatusCode, String) {
+    let request = Request::post(path)
+        .header(
+            header::AUTHORIZATION,
+            format!("Basic {}", BASE64_STANDARD.encode("me:secret")),
+        )
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::HOST, "stats.example")
+        .header(header::ORIGIN, "https://stats.example")
+        .body(Body::from(form.to_owned()))
+        .unwrap();
+    let response = server.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    if let Some(location) = response.headers().get(header::LOCATION) {
+        return (status, location.to_str().unwrap().to_owned());
+    }
+    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+    (status, String::from_utf8(body.to_vec()).unwrap())
+}
+
 fn count(html: &str) -> usize {
     html.matches("<tr class=\"event").count()
 }
@@ -68,7 +101,7 @@ async fn events_appear_on_the_page() {
     assert_eq!(answer, (StatusCode::OK, "2".into()));
     let page = open(&server, "/live").await;
     assert_eq!(count(&page), 2);
-    for text in ["Level.done", "Dec 23 04:05:06", "42.5", "Level.number", "ABC"] {
+    for text in ["Level.done", "Dec 23 04:05:06", "42.5", "Level.number", "First game"] {
         assert!(page.contains(text), "{text} is missing");
     }
     assert!(!page.contains("raw-user"), "the identifier is hashed again");
@@ -115,9 +148,14 @@ async fn one_invalid_event_rejects_the_batch() {
 }
 
 #[tokio::test]
-async fn unknown_namespace_is_an_error() {
-    let answer = ingest(&server(), "/v3/example/", &json!([event("A")])).await;
-    assert_eq!(answer, (StatusCode::NOT_FOUND, "unknown namespace 'example'".into()));
+async fn unknown_app_is_an_error() {
+    let server = server();
+    let mut unknown = event("A");
+    unknown["appID"] = json!("typo");
+    let answer = ingest(&server, "/v3/com.example/", &json!([event("A"), unknown])).await;
+    let message = "unknown app 'TYPO'";
+    assert_eq!(answer, (StatusCode::NOT_FOUND, message.into()));
+    assert_eq!(count(&open(&server, "/live").await), 0);
 }
 
 #[tokio::test]
@@ -128,6 +166,9 @@ async fn dashboard_needs_the_password() {
         "/live",
         "/rows",
         "/assets/app.css",
+        "/apps",
+        "/apps/ABC",
+        "/assets/apps.js",
         "/assets/filters.js",
         "/assets/overview.js",
         "/assets/favicon.svg",
@@ -288,11 +329,12 @@ async fn overview_filters() {
     let page = open(&server, "/?app=OTHER&mode=test").await;
     assert!(page.contains("No test events in the last 30 days"));
     assert!(page.contains("/?app=OTHER&amp;days=30&amp;mode=production"));
-    assert!(
-        open(&server, "/?app=NOTHING")
-            .await
-            .contains("No events in the last 30 days")
-    );
+    assert!(open(&server, "/?app=NOTHING").await.contains("No events yet"));
+
+    let quiet = crate::server();
+    let batch = json!([played("anna", "S1", Duration::days(40))]);
+    ingest(&quiet, "/v3/com.example/", &batch).await;
+    assert!(open(&quiet, "/").await.contains("No events in the last 30 days"));
 }
 
 #[tokio::test]
@@ -308,4 +350,136 @@ async fn overview_without_production_events() {
             .contains("Only test events in the last 30 days")
     );
     assert_eq!(totals(&open(&server, "/?mode=test").await)[0], "1");
+}
+
+#[tokio::test]
+async fn new_app_gets_keys_and_can_send_events() {
+    let server = server();
+    let form = "namespace=org.new&name=+Frog+%26+Co+&store_url=https%3A%2F%2Fstore.example%2Ffrog";
+    let (status, path) = post(&server, "/apps", form).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let id = path.strip_prefix("/apps/").unwrap();
+    assert_eq!(id.len(), 36);
+    assert_eq!(&id[14..15], "4", "a random UUID");
+
+    let page = open(&server, &path).await;
+    let link = "href=\"https://store.example/frog\"";
+    for text in [id, "org.new", "Frog &#38; Co", "http://localhost", link] {
+        assert!(page.contains(text), "{text} is missing");
+    }
+    let mut first = event("First");
+    first["appID"] = json!(id.to_lowercase());
+    let answer = ingest(&server, "/v3/org.new/", &json!([first])).await;
+    assert_eq!(answer, (StatusCode::OK, "1".into()));
+    assert!(open(&server, "/apps").await.contains("Last event Dec 23 04:05:06"));
+}
+
+#[tokio::test]
+async fn released_versions_keep_working_after_a_new_namespace() {
+    let server = server();
+    let (status, _) = post(&server, "/apps/ABC", "namespace=org.renamed&name=Toad&store_url=").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let apps = open(&server, "/apps").await;
+    assert!(apps.contains("org.renamed") && apps.contains("Toad") && !apps.contains("First game"));
+    for (path, name) in [("/v3/com.example/", "Old"), ("/v3/org.renamed/", "New")] {
+        let (status, _) = ingest(&server, path, &json!([event(name)])).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+    }
+    // The path of a different API.
+    let (status, _) = ingest(&server, "/v3/w/", &json!([event("Other")])).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // A namespace is gone with its last app.
+    post(&server, "/apps/OTHER", "namespace=org.renamed&name=Second").await;
+    assert!(
+        !open(&server, "/apps")
+            .await
+            .contains("<h2 class=\"text-sm text-muted wrap-anywhere\">com.example")
+    );
+}
+
+#[tokio::test]
+async fn deleting_an_app_deletes_its_events() {
+    let server = server();
+    let mut other = event("Kept");
+    other["appID"] = json!("other");
+    ingest(&server, "/v3/com.example/", &json!([event("Gone"), other])).await;
+    let (status, page) = post(&server, "/apps/ABC/delete", "name=Wrong").await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert!(page.contains("Nothing was deleted"));
+    assert_eq!(count(&open(&server, "/live").await), 2);
+
+    let (status, _) = post(&server, "/apps/ABC/delete", "name=First+game").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    let live = open(&server, "/live").await;
+    assert!(live.contains("Kept") && !live.contains("Gone"));
+    let (status, _) = ingest(&server, "/v3/com.example/", &json!([event("Late")])).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    post(&server, "/apps/OTHER/delete", "name=Second+game").await;
+    for page in ["/", "/live", "/apps"] {
+        assert!(open(&server, page).await.contains("No apps yet"), "{page}");
+    }
+}
+
+#[tokio::test]
+async fn invalid_details_are_refused() {
+    let server = server();
+    for form in [
+        "namespace=w&name=Game",
+        "namespace=has+space&name=Game",
+        "namespace=&name=Game",
+        "namespace=com.example&name=+",
+        "namespace=com.example&name=Game&store_url=javascript:alert(1)",
+        "namespace=com.example&name=Game&store_url=https://",
+    ] {
+        for path in ["/apps", "/apps/ABC"] {
+            let (status, page) = post(&server, path, form).await;
+            assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path} {form}");
+            assert!(page.contains("role=\"alert\""));
+        }
+    }
+    // What was typed is still there.
+    let (_, page) = post(&server, "/apps", "namespace=has+space&name=Typed").await;
+    assert!(page.contains("value=\"has space\"") && page.contains("value=\"Typed\""));
+    let (status, _) = post(&server, "/apps/MISSING", "namespace=com.example&name=Game").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn other_websites_cannot_change_apps() {
+    let server = server();
+    let headers = [
+        ("origin", "https://evil.example"),
+        ("origin", "null"),
+        ("sec-fetch-site", "cross-site"),
+        ("sec-fetch-site", "same-site"),
+        ("accept", "*/*"),
+    ];
+    for (name, value) in headers {
+        let request = Request::post("/apps/ABC/delete")
+            .header(
+                header::AUTHORIZATION,
+                format!("Basic {}", BASE64_STANDARD.encode("me:secret")),
+            )
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::HOST, "stats.example")
+            .header(name, value)
+            .body(Body::from("name=First+game"))
+            .unwrap();
+        assert_eq!(send(&server, request).await.0, StatusCode::FORBIDDEN, "{name}: {value}");
+    }
+    assert!(open(&server, "/apps").await.contains("First game"));
+}
+
+#[test]
+fn older_databases_keep_their_apps() {
+    let path = std::env::temp_dir().join(format!("plainstats-test-{}.db", std::process::id()));
+    let path = path.to_str().unwrap();
+    let batch = plainstats::event::parse_batch(json!([event("A")]).to_string().as_bytes()).unwrap();
+    // As if by an older version: the app is not registered.
+    Database::open(path).unwrap().insert(&batch).unwrap();
+    let apps = Database::open(path).unwrap().apps().unwrap();
+    std::fs::remove_file(path).unwrap();
+    assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("ABC", "ABC"));
 }

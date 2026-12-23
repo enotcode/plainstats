@@ -1,11 +1,19 @@
 {% extends "base.html" %}
+{% import "empty.html" as empty %}
 {% block title %}Live events{% endblock %}
-{% block heading %}Live events{% endblock %}
-{% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+{% block head %}<script src="/assets/filters.js" defer></script>
+  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
   <script src="/assets/htmx.js" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}">Overview</a>
-          <a class="nav" href="/live" aria-current="page">Live events</a>{% endblock %}
-{% block filters %}
+          <a class="nav" href="/live" aria-current="page">Live events</a>
+          <a class="nav" href="/apps">My apps</a>{% endblock %}
+{% block content %}
+    <h1 class="sr-only">Live events</h1>
+    {% if apps.is_empty() %}
+    {% include "no_apps.html" %}
+    {% else %}
+    <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-2xl font-semibold tracking-tight sm:text-3xl" role="group" aria-label="Filters">
+      {% include "app_menu.html" %}
       <details class="menu" name="filter">
         <summary aria-label="Mode: {% if mode.is_empty() %}all{% else %}{{ mode }}{% endif %} events">{% if mode.is_empty() %}all{% else %}{{ mode }}{% endif %} events</summary>
         <div>
@@ -15,8 +23,7 @@
         </div>
       </details>
       <span class="flex items-center gap-2.5">live <span class="size-2.5 rounded-full bg-accent motion-safe:animate-pulse" aria-hidden="true"></span></span>
-{% endblock %}
-{% block content %}
+    </div>
     <div class="feed mt-8 sm:mt-10 overflow-x-auto">
       <table class="w-full text-left text-sm">
         <thead class="text-muted">
@@ -31,9 +38,19 @@
         </thead>
         <tbody>{% include "rows.html" %}</tbody>
       </table>
-      <div class="empty py-16">
-        <p class="text-lg font-semibold">No events yet</p>
-        <p class="mt-1 max-w-prose text-muted">Set the base URL of your SDK to this server and the namespace to <code class="text-ink">{{ namespace }}</code>. New events appear here within two seconds.</p>
-      </div>
+      <section class="empty">
+        {% if has_events %}
+        {% call empty::art("quiet") %}{% endcall %}
+        <h2 class="mt-8 text-xl font-semibold tracking-tight">No {{ mode }} events</h2>
+        <p class="mt-2 text-muted">New ones appear here within two seconds.</p>
+        <a class="button mt-6" href="/live?app={{ app|urlencode }}">Show all events</a>
+        {% else %}
+        {% call empty::art("waiting") %}{% endcall %}
+        <h2 class="mt-8 text-xl font-semibold tracking-tight">Waiting for the first event</h2>
+        <p class="mt-2 max-w-prose text-muted">Copy the keys into your SDK and start the app. Its events appear here within two seconds, without reloading the page.</p>
+        <a class="button mt-6" href="/apps{% if !app_with_keys.is_empty() %}/{{ app_with_keys|urlencode_strict }}{% endif %}">Show keys</a>
+        {% endif %}
+      </section>
     </div>
+    {% endif %}
 {% endblock %}
