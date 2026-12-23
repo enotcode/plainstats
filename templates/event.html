@@ -10,7 +10,7 @@
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}" aria-current="page">Events</a>
-          <a class="nav" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}">Live</a>
+          <a class="nav" href="/live?app={{ app|urlencode }}">Live</a>
           <a class="nav" href="/apps">My apps</a>
           <a class="nav" href="/backups">Backups</a>{% endblock %}
 {% block content %}

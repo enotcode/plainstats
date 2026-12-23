@@ -29,7 +29,7 @@ pub const NO_NAME: &str = "(no name)";
 /// Protects the dashboard, including its login, from other websites.
 pub async fn guard(request: Request, next: Next) -> Response {
     // Browsers add the cookie to some requests from other websites too.
-    if request.method() != Method::GET && !is_same_origin(request.headers()) {
+    if ![Method::GET, Method::HEAD].contains(request.method()) && !is_same_origin(request.headers()) {
         return (StatusCode::FORBIDDEN, "Requests from other websites are not allowed").into_response();
     }
     let mut response = next.run(request).await;

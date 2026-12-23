@@ -11,7 +11,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Changed
 
-- The app, the kind of events and the period stay as you chose them, also after you visit another page or close the browser.
+- The app, the kind of events and the period stay as you chose them, also after you visit another page or close the browser. Live has its own choice of test or production events, and shows all of them at first.
 
 ### Fixed
 

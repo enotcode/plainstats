@@ -528,8 +528,8 @@ async fn filters_are_remembered() {
     assert_eq!(leads("/", &cookies).await, "/?app=ABC&mode=test&days=7");
     assert_eq!(
         leads("/live", &cookies).await,
-        "/live?app=ABC&mode=test",
-        "it has no period"
+        "/live?app=ABC",
+        "it has no period, and a mode of its own"
     );
     assert_eq!(
         leads("/events?app=&from=sdk", &cookies).await,
@@ -542,12 +542,22 @@ async fn filters_are_remembered() {
     );
     assert_eq!(leads("/apps", &cookies).await, "");
 
-    let cookies = choose(&server, "/live?app=&mode=", &cookies).await;
-    assert_eq!(
-        leads("/", &cookies).await,
-        "/?days=7&app=&mode=",
-        "Live keeps the period"
-    );
+    let cookies = choose(&server, "/live?app=&mode=production", &cookies).await;
+    assert_eq!(leads("/live", &cookies).await, "/live?app=&mode=production");
+    assert_eq!(leads("/", &cookies).await, "/?mode=test&days=7&app=", "as chosen there");
+    let cookies = choose(&server, "/live?app=&mode=test&name=A", &cookies).await;
+    assert_eq!(leads("/live", &cookies).await, "/live?mode=production&app=");
+
+    // An address that is not valid is not remembered.
+    let request = Request::get("/?app=&days=7&days=30").header(header::COOKIE, &login);
+    let response = server.clone().oneshot(request.body(Body::empty()).unwrap()).await;
+    let response = response.unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(!response.headers().contains_key(header::SET_COOKIE));
+    for path in ["/nope", "/favicon.ico"] {
+        let answer = visit(&server, path, &cookies).await;
+        assert_eq!(answer, (StatusCode::NOT_FOUND, String::new()), "{path}");
+    }
 
     let cookies = choose(&server, "/?app=OTHER&mode=wrong&days=8", &login).await;
     assert_eq!(leads("/", &cookies).await, "/?app=OTHER", "only what is valid");
@@ -1020,6 +1030,8 @@ async fn icons_of_apps() {
 async fn health_check_needs_no_login() {
     let request = Request::get("/health").body(Body::empty()).unwrap();
     assert_eq!(send(&server(), request).await, (StatusCode::OK, "ok".into()));
+    let request = Request::head("/health").body(Body::empty()).unwrap();
+    assert_eq!(send(&server(), request).await.0, StatusCode::OK, "as some monitors ask");
 
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap().to_string();

@@ -240,13 +240,6 @@ impl Database {
         transaction.commit()
     }
 
-    /// Fails if the database cannot be read.
-    pub fn check(&self) -> rusqlite::Result<()> {
-        self.connection
-            .prepare_cached("SELECT count(*) FROM settings")?
-            .query_row([], |_| Ok(()))
-    }
-
     pub fn save_setting(&mut self, key: &str, value: &str) -> rusqlite::Result<()> {
         self.connection.execute(
             "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT (key) DO UPDATE SET value = excluded.value",

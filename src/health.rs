@@ -9,13 +9,14 @@ use axum::{
 };
 use ureq::Agent;
 
-use crate::App;
+use crate::{App, blocking, db};
 
-/// Does not wait for slow pages: a busy server must not be taken for a broken one.
+/// Waits neither for slow pages nor for long changes: a busy server must not be taken for a broken one.
 pub async fn show(State(app): State<App>) -> Response {
     let caching = [(header::CACHE_CONTROL, "no-store")];
-    match app.write(|database| database.check()).await {
-        Ok(()) => (caching, "ok").into_response(),
+    let config = app.config.clone();
+    match blocking(move || db::read(&config.database, |database| database.setting("salt"))).await {
+        Ok(_) => (caching, "ok").into_response(),
         Err(error) => {
             eprintln!("The database cannot be used: {error}");
             (StatusCode::SERVICE_UNAVAILABLE, caching, "the database cannot be used").into_response()

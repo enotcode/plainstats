@@ -135,7 +135,8 @@ pub fn router(app: App) -> Router {
         .route("/events", get(events::page))
         .route("/event", get(event_page::page))
         .route("/live", get(web::live))
-        .layer(middleware::from_fn_with_state(app.clone(), remember::filters));
+        // Not for addresses that do not exist.
+        .route_layer(middleware::from_fn_with_state(app.clone(), remember::filters));
 
     let dashboard = filtered
         .route("/breakdown", get(event_page::breakdown))
