@@ -134,7 +134,7 @@ pub struct Range {
 
 #[derive(Clone, Copy, Default)]
 pub struct Counts {
-    pub players: i64,
+    pub users: i64,
     pub sessions: i64,
     pub installs: i64,
 }
@@ -143,7 +143,7 @@ pub struct Counts {
 pub struct EventCounts {
     pub name: Option<String>,
     pub count: i64,
-    pub players: i64,
+    pub users: i64,
 }
 
 /// The events with the same value of a parameter.
@@ -151,7 +151,7 @@ pub struct ValueCounts {
     /// `None` if the events do not have the parameter.
     pub value: Option<String>,
     pub count: i64,
-    pub players: i64,
+    pub users: i64,
 }
 
 /// The number that an event can have besides its parameters.
@@ -476,7 +476,7 @@ impl Snapshot<'_> {
             .query_row([app_id], |row| row.get(0))
     }
 
-    /// Counts for the whole range. Not the sum of the days: a player can come back on another day.
+    /// Counts for the whole range. Not the sum of the days: a user can come back on another day.
     pub fn totals(&self, range: &Range) -> rusqlite::Result<Counts> {
         let days = self.count(range, "0")?;
         Ok(days.first().map_or_else(Counts::default, |(_, counts)| *counts))
@@ -507,13 +507,13 @@ impl Snapshot<'_> {
                 Ok(EventCounts {
                     name: row.get(0)?,
                     count: row.get(1)?,
-                    players: row.get(2)?,
+                    users: row.get(2)?,
                 })
             })?
             .collect()
     }
 
-    /// How often an event was sent, and by how many players.
+    /// How often an event was sent, and by how many users.
     pub fn event_total(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<[i64; 2]> {
         self.transaction
             .prepare_cached(&format!(
@@ -585,7 +585,7 @@ impl Snapshot<'_> {
                 breakdown.values.push(ValueCounts {
                     value: row.get(0)?,
                     count,
-                    players: row.get(2)?,
+                    users: row.get(2)?,
                 });
             } else {
                 breakdown.other_values += 1;
@@ -619,7 +619,7 @@ impl Snapshot<'_> {
                     Ok((
                         row.get(0)?,
                         Counts {
-                            players: row.get(1)?,
+                            users: row.get(1)?,
                             sessions: row.get(2)?,
                             installs: row.get(3)?,
                         },

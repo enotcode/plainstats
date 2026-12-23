@@ -1,4 +1,4 @@
-//! How often each event was sent, and by how many players.
+//! How often each event was sent, and by how many users.
 
 use std::collections::HashMap;
 
@@ -38,7 +38,7 @@ struct RowView {
     /// In percent of the most frequent event.
     share: String,
     change: String,
-    players: String,
+    users: String,
 }
 
 #[derive(Template)]
@@ -136,7 +136,7 @@ fn rows(events: Vec<EventCounts>, previous: Vec<EventCounts>) -> Vec<RowView> {
                 count: grouped(event.count),
                 share: format!("{:.1}", event.count as f64 / most as f64 * 100.0),
                 change: change(event.count, before).unwrap_or_else(|| without_change.into()),
-                players: grouped(event.players),
+                users: grouped(event.users),
                 name_in_link: event.name.clone().unwrap_or_default(),
                 name: event.name.unwrap_or_else(|| NO_NAME.into()),
             }

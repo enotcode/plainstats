@@ -10,7 +10,7 @@
   const days = rows.map((_, index) => index);
   const last = days.length - 1;
   const axisWidth = 44;
-  // Whole numbers only: there are no half players.
+  // Whole numbers only: there are no half users.
   const steps = Array.from({ length: 10 }, (_, power) => [1, 2, 5].map((digit) => digit * 10 ** power)).flat();
 
   // The canvas cannot read light-dark(), so the browser resolves the colors first.

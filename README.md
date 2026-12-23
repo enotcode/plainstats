@@ -4,7 +4,7 @@ Lightweight self-hosted analytics for apps and games. One Rust binary, one SQLit
 
 Plainstats accepts events in the format of the [TelemetryDeck ingest API v3](https://docs.telemetrydeck.com/ingest/v3/), so it works with TelemetryDeck SDKs that use this version and support a custom server, such as [telemetrydeck-godot](https://github.com/enotcode/telemetrydeck-godot).
 
-**Status:** early development. It shows players, sessions and new installs per day, how often each event was sent and with which parameters, and events live as they arrive.
+**Status:** early development. It shows users, sessions and new installs per day, how often each event was sent and with which parameters, and events live as they arrive.
 
 ## Run it
 
@@ -100,7 +100,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 - Deleting an app deletes its events too.
 - A batch that is sent twice is stored once.
 - Days are in UTC, by the clock of the device.
-- New installs are counted from the event `TelemetryDeck.Acquisition.newInstallDetected`. If you add an SDK to a game that is already released, existing players look new once.
+- New installs are counted from the event `TelemetryDeck.Acquisition.newInstallDetected`. If you add an SDK to an app that is already released, existing users look new once.
 - Test events are never mixed into the overview: switch the mode to see them.
 - User identifiers are hashed again with a random salt. The salt is in the database: if you lose the file, returning users look new.
 - Plainstats does not store IP addresses, but your proxy may log them.

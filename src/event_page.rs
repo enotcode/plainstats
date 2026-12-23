@@ -103,7 +103,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
         .await;
 
     respond(result.map(
-        |(apps, [count, players], previous, daily, other_mode_has_events)| EventPage {
+        |(apps, [count, users], previous, daily, other_mode_has_events)| EventPage {
             title: view.stored_name().unwrap_or(NO_NAME).to_owned(),
             is_from_sdk: view.name.starts_with(SDK_PREFIX),
             name: view.name,
@@ -115,7 +115,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
             days: selection.days,
             totals: [
                 total("Count", count, previous[0], selection.days),
-                total("Players", players, previous[1], selection.days),
+                total("Users", users, previous[1], selection.days),
             ],
             rows: if daily.is_empty() {
                 Vec::new()
@@ -135,7 +135,7 @@ struct ValueView {
     count: String,
     /// In percent of all events.
     share: String,
-    players: String,
+    users: String,
 }
 
 #[derive(Template)]
@@ -215,7 +215,7 @@ fn values(breakdown: Breakdown) -> Vec<ValueView> {
             },
             count: grouped(value.count),
             share: share(value.count),
-            players: grouped(value.players),
+            users: grouped(value.users),
         })
         .collect();
     if breakdown.other_values > 0 {
@@ -224,8 +224,8 @@ fn values(breakdown: Breakdown) -> Vec<ValueView> {
             is_value: false,
             count: grouped(breakdown.other_count),
             share: share(breakdown.other_count),
-            // Not the sum: a player can have sent several of them.
-            players: "–".into(),
+            // Not the sum: a user can have sent several of them.
+            users: "–".into(),
         });
     }
     rows

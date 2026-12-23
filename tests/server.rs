@@ -355,7 +355,7 @@ async fn games_in_the_browser_may_send_events() {
     assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], "*");
 }
 
-/// A production event of a player, sent some time ago.
+/// A production event of a user, sent some time ago.
 fn played(user: &str, session: &str, ago: Duration) -> Value {
     let mut event = event("Level.done");
     event["clientUser"] = json!(user);
@@ -376,7 +376,7 @@ fn totals(html: &str) -> Vec<String> {
         .collect()
 }
 
-/// Players, sessions and new installs of a day.
+/// Users, sessions and new installs of a day.
 fn day(html: &str, ago: Duration) -> Vec<String> {
     let date = (OffsetDateTime::now_utc() - ago).date();
     let row = html
@@ -399,7 +399,7 @@ async fn overview_counts_per_day_and_in_total() {
         install,
         played("anna", "S1", Duration::days(2)),
         played("ben", "S2", Duration::days(2)),
-        // The same player on another day, in two sessions.
+        // The same user on another day, in two sessions.
         played("anna", "S3", Duration::ZERO),
         played("anna", "S4", Duration::ZERO),
         event("Test"),
@@ -477,7 +477,7 @@ async fn overview_without_production_events() {
     assert_eq!(totals(&open(&server, "/?mode=test").await)[0], "1");
 }
 
-/// The listed events: name, count, change and players.
+/// The listed events: name, count, change and users.
 fn listed(html: &str) -> Vec<Vec<&str>> {
     html.split("data-event=\"")
         .skip(1)
@@ -543,7 +543,7 @@ async fn events_page_without_own_events() {
     );
 }
 
-/// The rows of a breakdown: value, count, share and players.
+/// The rows of a breakdown: value, count, share and users.
 fn broken_down(html: &str) -> Vec<Vec<&str>> {
     html.split(" data-value>")
         .skip(1)

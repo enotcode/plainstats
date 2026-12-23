@@ -1,4 +1,4 @@
-//! Players, sessions and new installs per day. All days are in UTC.
+//! Users, sessions and new installs per day. All days are in UTC.
 
 use std::collections::HashMap;
 
@@ -79,7 +79,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
                 totals,
                 database.totals(&selected.previous(&range))?,
                 database.daily(&range)?,
-                totals.players == 0 && database.has_events(&selected.other_mode(&range))?,
+                totals.users == 0 && database.has_events(&selected.other_mode(&range))?,
             ))
         })
         .await;
@@ -93,7 +93,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
             is_test,
             days,
             totals: [
-                total("Players", totals.players, previous.players, days),
+                total("Users", totals.users, previous.users, days),
                 total("Sessions", totals.sessions, previous.sessions, days),
                 total("New installs", totals.installs, previous.installs, days),
             ],
@@ -105,7 +105,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
                     rows(
                         first_day,
                         today,
-                        daily.map(|(day, counts)| (day, [counts.players, counts.sessions, counts.installs])),
+                        daily.map(|(day, counts)| (day, [counts.users, counts.sessions, counts.installs])),
                     )
                 }
             },
