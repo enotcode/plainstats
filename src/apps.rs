@@ -11,14 +11,11 @@ use serde::Deserialize;
 
 use crate::{
     App,
+    app_form::{Messages, checked},
     db::{AppDetails, RegisteredApp},
-    event::is_valid_namespace,
     overview::grouped,
     web::{format_time, is_https, respond},
 };
-
-const MAX_NAME_CHARS: usize = 100;
-const MAX_URL_CHARS: usize = 500;
 
 /// The apps with the same namespace.
 struct Group {
@@ -38,7 +35,7 @@ struct AppsPage {
     groups: Vec<Group>,
     adding: bool,
     form: AppDetails,
-    error: String,
+    errors: Messages,
 }
 
 #[derive(Template)]
@@ -48,7 +45,7 @@ struct AppPage {
     base_url: String,
     events: String,
     form: AppDetails,
-    error: String,
+    errors: Messages,
     saved: bool,
     editing: bool,
     deleting: bool,
@@ -73,18 +70,18 @@ pub async fn list(State(app): State<App>, Query(parameters): Query<Parameters>) 
 }
 
 /// `rejected` is a form that was sent, and what is wrong with it.
-async fn list_page(app: &App, adding: bool, rejected: Option<(AppDetails, String)>) -> Response {
+async fn list_page(app: &App, adding: bool, rejected: Option<(AppDetails, Messages)>) -> Response {
     let is_error = rejected.is_some();
     let result = app.read(|database| database.apps()).await;
     let page = result.map(|apps| {
         let namespaces = namespaces(&apps);
-        let (form, error) = rejected.unwrap_or_else(|| {
+        let (form, errors) = rejected.unwrap_or_else(|| {
             // Most likely, the next app has the same namespace.
             let form = AppDetails {
                 namespace: namespaces.first().cloned().unwrap_or_default(),
                 ..AppDetails::default()
             };
-            (form, String::new())
+            (form, Messages::default())
         });
         let groups = namespaces.iter().map(|namespace| Group {
             namespace: namespace.clone(),
@@ -101,16 +98,16 @@ async fn list_page(app: &App, adding: bool, rejected: Option<(AppDetails, String
             groups: groups.collect(),
             adding: adding || is_error,
             form,
-            error,
+            errors,
         }
     });
     with_error_status(is_error, respond(page))
 }
 
 pub async fn create(State(app): State<App>, Form(form): Form<AppDetails>) -> Response {
-    let details = match checked(form) {
+    let details = match checked(&form) {
         Ok(details) => details,
-        Err(rejected) => return list_page(&app, true, Some(rejected)).await,
+        Err(errors) => return list_page(&app, true, Some((form, errors))).await,
     };
     let id = new_id();
     let path = format!("/apps/{id}");
@@ -123,7 +120,7 @@ pub async fn create(State(app): State<App>, Form(form): Form<AppDetails>) -> Res
 /// What is different from the usual page of an app.
 #[derive(Default)]
 struct Changes {
-    rejected: Option<(AppDetails, String)>,
+    rejected: Option<(AppDetails, Messages)>,
     saved: bool,
     editing: bool,
     deleting: bool,
@@ -161,20 +158,20 @@ async fn app_page(app: &App, id: String, headers: &HeaderMap, changes: Changes) 
         Err(error) => return failed(&error),
     };
     let is_error = changes.rejected.is_some() || !changes.delete_error.is_empty();
-    let (form, error) = changes.rejected.unwrap_or_else(|| {
+    let (form, errors) = changes.rejected.unwrap_or_else(|| {
         let form = AppDetails {
             namespace: found.namespace.clone(),
             name: found.name.clone(),
             store_url: found.store_url.clone(),
         };
-        (form, String::new())
+        (form, Messages::default())
     });
     let page = AppPage {
         app: found,
         base_url: base_url(headers),
         events: grouped(events),
         form,
-        error,
+        errors,
         saved: changes.saved,
         editing: changes.editing,
         deleting: changes.deleting,
@@ -189,11 +186,11 @@ pub async fn update(
     headers: HeaderMap,
     Form(form): Form<AppDetails>,
 ) -> Response {
-    let details = match checked(form) {
+    let details = match checked(&form) {
         Ok(details) => details,
-        Err(rejected) => {
+        Err(errors) => {
             let changes = Changes {
-                rejected: Some(rejected),
+                rejected: Some((form, errors)),
                 editing: true,
                 ..Changes::default()
             };
@@ -238,30 +235,6 @@ fn namespaces(apps: &[RegisteredApp]) -> Vec<String> {
     namespaces.sort();
     namespaces.dedup();
     namespaces
-}
-
-/// Without surrounding spaces, or as it was with the reason why it is not valid.
-fn checked(form: AppDetails) -> Result<AppDetails, (AppDetails, String)> {
-    let details = AppDetails {
-        namespace: form.namespace.trim().to_owned(),
-        name: form.name.trim().to_owned(),
-        store_url: form.store_url.trim().to_owned(),
-    };
-    let url = &details.store_url;
-    // Other schemes, such as javascript:, would be dangerous in a link.
-    let is_web_address = ["https://", "http://"]
-        .iter()
-        .any(|scheme| url.strip_prefix(scheme).is_some_and(|rest| !rest.is_empty()));
-    let error = if !is_valid_namespace(&details.namespace) || details.namespace.len() > MAX_NAME_CHARS {
-        "The namespace may only contain letters, digits, '.', '_' and '-', and must not be 'w'.".to_owned()
-    } else if details.name.is_empty() || details.name.chars().count() > MAX_NAME_CHARS {
-        format!("The name needs 1 to {MAX_NAME_CHARS} characters.")
-    } else if !url.is_empty() && (!is_web_address || url.chars().count() > MAX_URL_CHARS) {
-        "The store page has to be an address that starts with https://.".to_owned()
-    } else {
-        return Ok(details);
-    };
-    Err((form, error))
 }
 
 /// A random UUID. In uppercase, as SDKs may send the ID in any case and it is stored like this.

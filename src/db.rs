@@ -75,11 +75,11 @@ pub struct Snapshot<'connection> {
 
 /// What can be changed about an app.
 #[derive(Deserialize, Default)]
+#[serde(default)]
 pub struct AppDetails {
     pub namespace: String,
     pub name: String,
     /// May be empty.
-    #[serde(default)]
     pub store_url: String,
 }
 

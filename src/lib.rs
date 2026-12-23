@@ -1,5 +1,6 @@
 //! Lightweight self-hosted analytics that accepts events from TelemetryDeck SDKs.
 
+pub mod app_form;
 pub mod apps;
 pub mod assets;
 pub mod config;
@@ -121,6 +122,7 @@ pub fn router(app: App) -> Router {
         .route("/live", get(web::live))
         .route("/rows", get(web::rows))
         .route("/apps", get(apps::list).post(apps::create))
+        .route("/apps/check", get(app_form::check))
         .route("/apps/{id}", get(apps::show).post(apps::update))
         .route("/apps/{id}/icon", get(icons::icon))
         .route("/apps/{id}/delete", post(apps::delete))

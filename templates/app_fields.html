@@ -1,9 +1,18 @@
-        <label class="block text-sm font-semibold">Namespace
-          <input class="field font-normal" name="namespace" value="{{ form.namespace }}" required maxlength="100" pattern="[A-Za-z0-9._\-]+" title="Letters, digits, '.', '_' and '-'" placeholder="com.example" autocomplete="off" autocapitalize="none" spellcheck="false">
-        </label>
-        <label class="block text-sm font-semibold">App name
-          <input class="field font-normal" name="name" value="{{ form.name }}" required maxlength="100" autocomplete="off"{% if !form.namespace.is_empty() %} autofocus{% endif %}>
-        </label>
-        <label class="block text-sm font-semibold">Store page <span class="font-normal text-muted">(optional)</span>
-          <input class="field font-normal" name="store_url" type="url" value="{{ form.store_url }}" maxlength="500" pattern="https?://.+" title="An address that starts with https://" placeholder="https://" autocomplete="off">
-        </label>
+        <div>
+          <label class="block text-sm font-semibold">Namespace
+            <input class="field font-normal" name="namespace" value="{{ form.namespace }}" required maxlength="100" placeholder="com.example" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="namespace-message"{% if !errors.namespace.is_empty() %} aria-invalid="true"{% endif %}>
+          </label>
+          <p class="mt-1.5 text-sm text-muted empty:hidden data-error:text-danger" id="namespace-message" role="status"{% if !errors.namespace.is_empty() %} data-error{% endif %}>{{ errors.namespace }}</p>
+        </div>
+        <div>
+          <label class="block text-sm font-semibold">App name
+            <input class="field font-normal" name="name" value="{{ form.name }}" required maxlength="100" autocomplete="off"{% if !form.namespace.is_empty() %} autofocus{% endif %} aria-describedby="name-message"{% if !errors.name.is_empty() %} aria-invalid="true"{% endif %}>
+          </label>
+          <p class="mt-1.5 text-sm text-muted empty:hidden data-error:text-danger" id="name-message" role="status"{% if !errors.name.is_empty() %} data-error{% endif %}>{{ errors.name }}</p>
+        </div>
+        <div>
+          <label class="block text-sm font-semibold">Store page <span class="font-normal text-muted">(optional)</span>
+            <input class="field font-normal" name="store_url" value="{{ form.store_url }}" inputmode="url" maxlength="500" placeholder="https://" autocomplete="off" autocapitalize="none" spellcheck="false" aria-describedby="store_url-message"{% if !errors.store_url.is_empty() %} aria-invalid="true"{% endif %}>
+          </label>
+          <p class="mt-1.5 text-sm text-muted empty:hidden data-error:text-danger" id="store_url-message" role="status"{% if !errors.store_url.is_empty() %} data-error{% endif %}>{{ errors.store_url }}</p>
+        </div>

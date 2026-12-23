@@ -765,18 +765,60 @@ async fn invalid_details_are_refused() {
         "namespace=com.example&name=+",
         "namespace=com.example&name=Game&store_url=javascript:alert(1)",
         "namespace=com.example&name=Game&store_url=https://",
+        "namespace=com.example&name=Game&store_url=https://a+b",
+        "name=Game",
     ] {
         for path in ["/apps", "/apps/ABC"] {
             let (status, page) = post(&server, path, form).await;
             assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{path} {form}");
-            assert!(page.contains("role=\"alert\""));
+            assert_eq!(page.matches(" aria-invalid=\"true\"").count(), 1, "{path} {form}");
         }
     }
+    let (_, page) = post(&server, "/apps", "namespace=&name=&store_url=x").await;
+    assert_eq!(
+        page.matches(" aria-invalid=\"true\"").count(),
+        3,
+        "all errors are shown"
+    );
     // What was typed is still there.
     let (_, page) = post(&server, "/apps", "namespace=has+space&name=Typed").await;
     assert!(page.contains("value=\"has space\"") && page.contains("value=\"Typed\""));
     let (status, _) = post(&server, "/apps/MISSING", "namespace=com.example&name=Game").await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn details_are_checked_while_typing() {
+    let server = server();
+    let check = async |query: &str| -> Value {
+        serde_json::from_str(&open(&server, &format!("/apps/check?{query}")).await).unwrap()
+    };
+    let none = json!({"namespace": "", "name": "", "store_url": ""});
+
+    let wrong = check("namespace=has+space&name=&store_url=").await;
+    assert_eq!(wrong["errors"]["name"], "Enter a name.");
+    assert_ne!(wrong["errors"]["namespace"], "");
+    assert_eq!(wrong["errors"]["store_url"], "");
+
+    let same = check("namespace=com.example&name=first+GAME").await;
+    assert_eq!(same["errors"], none, "it is only a hint");
+    assert_ne!(same["hints"]["name"], "");
+    let itself = check("id=ABC&namespace=com.example&name=First+game").await;
+    let elsewhere = check("namespace=org.other&name=First+game").await;
+    assert_eq!((&itself["hints"], &elsewhere["hints"]), (&none, &none));
+
+    let store = check("namespace=a&name=b&store_url=apps.apple.com/us/app/id1").await;
+    assert_eq!(store["store_url"], "https://apps.apple.com/us/app/id1");
+    assert_eq!((&store["errors"], &store["hints"]), (&none, &none));
+    let website = check("namespace=a&name=b&store_url=https://example.com/game").await;
+    assert_eq!(website["errors"], none);
+    assert_ne!(website["hints"]["store_url"], "");
+
+    // Without JavaScript, the address is completed too.
+    let form = "namespace=com.example&name=Frog&store_url=example.com/frog";
+    let (status, path) = post(&server, "/apps", form).await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+    assert!(open(&server, &path).await.contains("href=\"https://example.com/frog\""));
 }
 
 #[tokio::test]

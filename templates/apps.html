@@ -33,9 +33,8 @@
     {% endif %}
 
     <dialog class="dialog" id="add-app" aria-labelledby="add-app-title" closedby="any"{% if adding %} open{% endif %}>
-      <form class="grid gap-5" method="post" action="/apps">
+      <form class="grid gap-5" method="post" action="/apps" data-check="/apps/check" novalidate>
         <h2 class="text-xl font-semibold tracking-tight" id="add-app-title">Add app</h2>
-        {% if !error.is_empty() %}<p class="text-sm text-danger" role="alert">{{ error }}</p>{% endif %}
         {% include "app_fields.html" %}
         <div class="mt-1 flex gap-3">
           <button class="button">Add app</button>

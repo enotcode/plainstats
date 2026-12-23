@@ -42,12 +42,11 @@
     </section>
 
     <dialog class="dialog" id="edit-app" aria-labelledby="edit-app-title" closedby="any"{% if editing %} open{% endif %}>
-      <form class="grid gap-5" method="post" action="/apps/{{ app.id|urlencode_strict }}">
+      <form class="grid gap-5" method="post" action="/apps/{{ app.id|urlencode_strict }}" data-check="/apps/check?id={{ app.id|urlencode_strict }}" novalidate>
         <div>
           <h2 class="text-xl font-semibold tracking-tight" id="edit-app-title">Details</h2>
           <p class="mt-1 text-sm text-muted">Released versions that send the old namespace keep working.</p>
         </div>
-        {% if !error.is_empty() %}<p class="text-sm text-danger" role="alert">{{ error }}</p>{% endif %}
         {% include "app_fields.html" %}
         <div class="mt-1 flex gap-3">
           <button class="button">Save changes</button>
