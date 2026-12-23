@@ -41,8 +41,9 @@ const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
 /// How many batches are read into the memory at the same time if they are large. The others are sent again later.
 const MAX_LARGE_BATCHES: usize = 4;
 
-/// How many small batches may be received or wait for processing at once.
-const MAX_SMALL_BATCHES: usize = 16;
+/// How many bytes all small batches together may have that are received or wait at the same time.
+/// Not their number: a few slow devices would block all others.
+const MAX_SMALL_BATCH_BYTES: usize = 64 * 1024 * 1024;
 
 /// How many batches are parsed and stored at the same time. The others wait.
 const MAX_BATCHES: usize = 2;
@@ -56,6 +57,7 @@ pub struct App {
     database: Arc<Mutex<Database>>,
     readers: Arc<Semaphore>,
     large_batches: Arc<Semaphore>,
+    /// With a permit for each byte.
     small_batches: Arc<Semaphore>,
     batches: Arc<Semaphore>,
     /// Held while an icon is fetched.
@@ -72,7 +74,7 @@ impl App {
             database: Arc::new(Mutex::new(database)),
             readers: Arc::new(Semaphore::new(MAX_READERS)),
             large_batches: Arc::new(Semaphore::new(MAX_LARGE_BATCHES)),
-            small_batches: Arc::new(Semaphore::new(MAX_SMALL_BATCHES)),
+            small_batches: Arc::new(Semaphore::new(MAX_SMALL_BATCH_BYTES)),
             batches: Arc::new(Semaphore::new(MAX_BATCHES)),
             icons: Arc::default(),
             backups: Arc::default(),
@@ -190,7 +192,8 @@ mod tests {
             password: "secret".into(),
         })
         .unwrap();
-        let permits = app.small_batches.acquire_many(MAX_SMALL_BATCHES as u32).await.unwrap();
+        let all = MAX_SMALL_BATCH_BYTES as u32;
+        let permits = app.small_batches.acquire_many(all).await.unwrap();
         let request = || {
             Request::post("/v3/com.example/")
                 .header(header::CONTENT_LENGTH, "2")

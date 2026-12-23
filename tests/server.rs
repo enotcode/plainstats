@@ -236,6 +236,58 @@ async fn cancelled_requests_keep_their_places_until_writes_finish() {
     assert_eq!(count(&open(&server, "/live").await), 2);
 }
 
+async fn ingest_small(server: &Router, name: &str) -> StatusCode {
+    let body = json!([event(name)]).to_string();
+    let request = Request::post("/v3/com.example/")
+        .header(header::CONTENT_LENGTH, body.len())
+        .body(body.into())
+        .unwrap();
+    send(server, request).await.0
+}
+
+#[tokio::test]
+async fn slow_devices_do_not_block_others() {
+    use std::io::Write;
+
+    let server = server();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, server.clone()).into_future());
+    let mut slow = Vec::new();
+    for _ in 0..50 {
+        let mut device = std::net::TcpStream::connect(address).unwrap();
+        device
+            .write_all(b"POST /v3/com.example/ HTTP/1.1\r\nHost: x\r\nContent-Length: 1000\r\n\r\n[")
+            .unwrap();
+        slow.push(device);
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    assert_eq!(ingest_small(&server, "Fast").await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn many_small_batches_wait_for_each_other() {
+    let path = new_database();
+    let mut database = Database::open(&path).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    let server = router(App::new(config(&path, "secret")).unwrap());
+    let lock = rusqlite::Connection::open(&path).unwrap();
+    lock.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let mut requests = Vec::new();
+    for number in 0..100 {
+        let server = server.clone();
+        requests.push(tokio::spawn(async move {
+            ingest_small(&server, &format!("Event{number}")).await
+        }));
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    lock.execute_batch("ROLLBACK").unwrap();
+    for request in requests {
+        assert_eq!(request.await.unwrap(), StatusCode::OK);
+    }
+    assert_eq!(count(&open(&server, "/live").await), 100);
+}
+
 #[tokio::test]
 async fn pages_stay_small() {
     let server = server();
