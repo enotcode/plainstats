@@ -19,6 +19,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 - Events of the Kotlin SDK could be lost after a long time without a connection: requests may now be up to 32 MB instead of 10 MB. If your proxy has a lower limit, raise it.
 - Events with very long or very many parameters made Live and the breakdown unusable. Long values are now cut on the page, but stored completely.
 - The command that restores a backup deleted the latest events if it did not find the file. See the README.
+- The server could not be stopped as long as a request was unfinished. It now waits for 5 seconds at most.
 
 ## [0.1.2]
 

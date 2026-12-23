@@ -102,27 +102,59 @@ fn list(directory: &FilePath) -> io::Result<Vec<(Backup, u64)>> {
     for file in files {
         let file = file?;
         if let Some(backup) = file.file_name().to_str().and_then(Backup::from_name) {
-            backups.push((backup, file.metadata()?.len()));
+            match file.metadata() {
+                Ok(metadata) => backups.push((backup, metadata.len())),
+                // Deleted in the meantime.
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
         }
     }
     backups.sort_by_key(|(backup, _)| std::cmp::Reverse(backup.time));
     Ok(backups)
 }
 
-/// Makes a backup, then deletes the oldest ones of its kind. Manual ones do not replace those of the schedule.
+/// Deletes what is left behind if the server was stopped during a backup. Must not run during one.
+fn remove_unfinished(directory: &FilePath) -> io::Result<()> {
+    let files = match fs::read_dir(directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        files => files?,
+    };
+    for file in files {
+        let file = file?;
+        let name = file.file_name();
+        // SQLite writes a journal next to it.
+        let name = name.to_str().map(|name| name.strip_suffix("-journal").unwrap_or(name));
+        let name = name.and_then(|name| name.strip_suffix(UNFINISHED));
+        if name.and_then(Backup::from_name).is_some() {
+            fs::remove_file(file.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// Deletes all but the newest ones, for each kind: manual ones do not replace those of the schedule.
+fn remove_old(directory: &FilePath, keep: usize, now: i64) -> io::Result<()> {
+    let mut backups = list(directory)?;
+    // The clock was wrong when those from the future were made. They must not replace the others.
+    backups.sort_by_key(|(backup, _)| backup.time > now);
+    for is_manual in [true, false] {
+        let same_kind = backups.iter().filter(|(backup, _)| backup.is_manual == is_manual);
+        for (old, _) in same_kind.skip(keep) {
+            fs::remove_file(directory.join(old.name()))?;
+        }
+    }
+    Ok(())
+}
+
+/// Makes a backup, and deletes those that are too many.
 fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
     let directory = directory(database);
     let failed = |error: io::Error| format!("{}: {error}", directory.display());
     fs::create_dir_all(&directory).map_err(failed)?;
-    // Left behind if the server was stopped during a backup.
-    for file in fs::read_dir(&directory).map_err(failed)? {
-        let file = file.map_err(failed)?;
-        let name = file.file_name();
-        let name = name.to_str().and_then(|name| name.strip_suffix(UNFINISHED));
-        if name.and_then(Backup::from_name).is_some() {
-            fs::remove_file(file.path()).map_err(failed)?;
-        }
-    }
+    remove_unfinished(&directory).map_err(failed)?;
+    // Fewer may be kept than before. On a full disk, this makes room for the new one.
+    remove_old(&directory, keep, backup.time).map_err(failed)?;
 
     let size = |path: &str| fs::metadata(path).map_or(0, |file| file.len());
     let needed = size(database) + size(&format!("{database}-wal"));
@@ -130,20 +162,15 @@ fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
     // As much again stays free: with a full disk, no events could be stored.
     if disk.f_bavail * disk.f_frsize < needed * 2 {
         return Err(format!(
-            "there is not enough space on the disk. A backup needs {}, and the same again has to stay free.",
+            "there is not enough space on the disk. A backup needs {}, and the same again has to stay free. \
+             Keep fewer backups or make the disk larger, then press the button.",
             format_size(needed)
         ));
     }
     let target = directory.join(backup.name());
     let target = target.to_str().ok_or("the path of the database is not valid text")?;
     db::back_up(database, target).map_err(|error| error.to_string())?;
-
-    let same_kind = list(&directory).map_err(failed)?.into_iter();
-    let same_kind = same_kind.filter(|(other, _)| other.is_manual == backup.is_manual);
-    for (old, _) in same_kind.skip(keep) {
-        fs::remove_file(directory.join(old.name())).map_err(failed)?;
-    }
-    Ok(())
+    remove_old(&directory, keep, backup.time).map_err(failed)
 }
 
 /// When the next one is made, or `None` if there is no schedule.
@@ -151,7 +178,10 @@ fn next(settings: Settings, backups: &[(Backup, u64)], failed_at: Option<i64>, n
     if settings.schedule == 0 {
         return None;
     }
-    let last = backups.iter().find(|(backup, _)| !backup.is_manual);
+    // Without those from the future: the clock was wrong when they were made.
+    let last = backups
+        .iter()
+        .find(|(backup, _)| !backup.is_manual && backup.time <= now);
     let next = last.map_or(now, |(backup, _)| backup.time + settings.schedule * DAY);
     Some(next.max(failed_at.map_or(0, |time| time + RETRY_AFTER)))
 }
@@ -202,6 +232,10 @@ async fn run(app: App, is_manual: bool) {
 
 /// Makes the backups that are due, as long as the server runs.
 pub async fn keep_schedule(app: App) {
+    let place = directory(&app.config.database);
+    if let Err(error) = blocking_result(move || remove_unfinished(&place).map_err(|error| error.to_string())).await {
+        eprintln!("Deleting an unfinished backup failed: {error}");
+    }
     let mut interval = tokio::time::interval(CHECK_EVERY);
     loop {
         interval.tick().await;
@@ -418,26 +452,75 @@ mod tests {
             "manual ones do not count"
         );
         assert_eq!(next(DAILY, &[], Some(now - 1), now), Some(now - 1 + RETRY_AFTER));
+        let wrong_clock = list(&[backup(now + 90 * DAY, false), backup(now - DAY, false)]);
+        assert_eq!(next(DAILY, &wrong_clock, None, now), Some(now), "it does not stop");
         let never = Settings { schedule: 0, ..DAILY };
         assert_eq!(next(never, &backups, None, now), None);
     }
 
-    #[test]
-    fn only_old_backups_of_the_same_kind_are_deleted() {
-        let place = std::env::temp_dir().join(format!("plainstats-backups-{}", std::process::id()));
+    /// A directory for a database and its backups.
+    fn new_place(name: &str) -> (PathBuf, String) {
+        let place = std::env::temp_dir().join(format!("plainstats-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&place);
         fs::create_dir_all(place.join("backups")).unwrap();
         let database = place.join("plainstats.db").to_str().unwrap().to_owned();
+        (place, database)
+    }
+
+    fn write(place: &FilePath, backups: &[Backup]) {
+        for backup in backups {
+            fs::write(place.join("backups").join(backup.name()), "").unwrap();
+        }
+    }
+
+    fn left(place: &FilePath) -> Vec<Backup> {
+        let left = list(&place.join("backups")).unwrap();
+        left.into_iter().map(|(backup, _)| backup).collect()
+    }
+
+    #[test]
+    fn full_disk_does_not_keep_too_many() {
+        let (place, database) = new_place("full");
+        // Takes no space, but no disk is large enough for its backup.
+        fs::File::create(&database).unwrap().set_len(1 << 42).unwrap();
+        let day = |day: i64| backup(day * DAY, false);
+        write(&place, &[day(1), day(2), day(3), day(4), backup(DAY, true)]);
+        let result = create(&database, &day(5), 2);
+        let left = left(&place);
+        fs::remove_dir_all(&place).unwrap();
+        assert!(result.unwrap_err().contains("not enough space"));
+        assert_eq!(left, [day(4), day(3), backup(DAY, true)]);
+    }
+
+    #[test]
+    fn backups_from_the_future_do_not_replace_new_ones() {
+        let (place, database) = new_place("future");
+        let _open = db::Database::open(&database).unwrap();
+        let day = |day: i64| backup(day * DAY, false);
+        write(&place, &[day(4), day(900), day(901)]);
+        create(&database, &day(5), 3).unwrap();
+        let first = left(&place);
+        create(&database, &day(6), 1).unwrap();
+        let second = left(&place);
+        fs::remove_dir_all(&place).unwrap();
+        assert_eq!(first, [day(901), day(5), day(4)]);
+        assert_eq!(second, [day(6)]);
+    }
+
+    #[test]
+    fn only_old_backups_of_the_same_kind_are_deleted() {
+        let (place, database) = new_place("old");
         let _open = db::Database::open(&database).unwrap();
         fs::write(place.join("backups/notes.db"), "mine").unwrap();
-        fs::write(place.join("backups").join(backup(DAY, false).name() + UNFINISHED), "").unwrap();
+        for suffix in [UNFINISHED, ".unfinished-journal"] {
+            fs::write(place.join("backups").join(backup(DAY, false).name() + suffix), "").unwrap();
+        }
 
         create(&database, &backup(DAY, true), 2).unwrap();
         for day in 1..=4 {
             create(&database, &backup(day * DAY, false), 2).unwrap();
         }
-        let left: Vec<_> = list(&place.join("backups")).unwrap();
-        let left: Vec<_> = left.into_iter().map(|(backup, _)| backup).collect();
+        let left = left(&place);
         let files = fs::read_dir(place.join("backups")).unwrap().count();
         fs::remove_dir_all(&place).unwrap();
         assert_eq!(

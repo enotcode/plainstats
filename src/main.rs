@@ -1,10 +1,16 @@
-use std::env;
+use std::{env, time::Duration};
 
 use plainstats::{App, Config, backups, config, db, health, router, volume};
 
-#[tokio::main]
-async fn main() {
-    if let Err(error) = run().await {
+/// How long devices and browsers may take to finish their requests when the server stops. Docker waits for 10 seconds.
+const FINISH_REQUESTS: Duration = Duration::from_secs(5);
+
+fn main() {
+    let runtime = tokio::runtime::Runtime::new().expect("the system provides threads");
+    let result = runtime.block_on(run());
+    // Without waiting for a backup, which can take minutes. The next start deletes what is left of it.
+    runtime.shutdown_timeout(Duration::from_secs(1));
+    if let Err(error) = result {
         eprintln!("plainstats: {error}");
         std::process::exit(1);
     }
@@ -39,9 +45,20 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     println!("Dashboard: http://{}/", listener.local_addr()?);
 
     tokio::spawn(backups::keep_schedule(app.clone()));
-    axum::serve(listener, router(app))
-        .with_graceful_shutdown(shutdown())
-        .await?;
+    let (stop, is_stopping) = tokio::sync::oneshot::channel();
+    let server = axum::serve(listener, router(app)).with_graceful_shutdown(async {
+        shutdown().await;
+        let _ = stop.send(());
+    });
+    let too_late = async {
+        let _ = is_stopping.await;
+        tokio::time::sleep(FINISH_REQUESTS).await;
+    };
+    tokio::select! {
+        result = server => result?,
+        // Such as the download of a backup, or a device that lost its connection.
+        () = too_late => eprintln!("Stopped before all requests were finished"),
+    }
     Ok(())
 }
 
