@@ -14,7 +14,7 @@ use crate::{
     db::{AppDetails, RegisteredApp},
     event::is_valid_namespace,
     overview::grouped,
-    web::{format_time, respond},
+    web::{format_time, is_https, respond},
 };
 
 const MAX_NAME_CHARS: usize = 100;
@@ -278,12 +278,9 @@ fn new_id() -> String {
 
 /// The address the dashboard was opened with, because SDKs most likely reach the server there too.
 fn base_url(headers: &HeaderMap) -> String {
-    let get = |name| headers.get(name).and_then(|value| value.to_str().ok());
-    let scheme = match get(header::HeaderName::from_static("x-forwarded-proto")) {
-        Some("https") => "https",
-        _ => "http",
-    };
-    format!("{scheme}://{}", get(header::HOST).unwrap_or("localhost"))
+    let scheme = if is_https(headers) { "https" } else { "http" };
+    let host = headers.get(header::HOST).and_then(|value| value.to_str().ok());
+    format!("{scheme}://{}", host.unwrap_or("localhost"))
 }
 
 fn with_error_status(is_error: bool, mut response: Response) -> Response {

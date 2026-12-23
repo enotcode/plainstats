@@ -11,22 +11,27 @@ Plainstats accepts events in the format of the [TelemetryDeck ingest API v3](htt
 Requires [Rust](https://rustup.rs).
 
 ```sh
-PLAINSTATS_PASSWORD=change-me cargo run --release
+cp .env.example .env # then set a password in it
+cargo run --release
 ```
 
-Open http://127.0.0.1:8080 and log in with any user name and your password. Under **My apps**, add an app with a name and a namespace such as `com.example`. Its page shows the keys to copy into your SDK: app ID, namespace and base URL.
+Open http://127.0.0.1:8080 and log in with the user name and password from `.env`. Under **My apps**, add an app with a name and a namespace such as `com.example`. Its page shows the keys to copy into your SDK: app ID, namespace and base URL.
 
 ## Settings
 
+Set them in the file `.env` in the directory you start Plainstats from, or as environment variables, which take precedence.
+
 | Variable | Default | |
 |---|---|---|
-| `PLAINSTATS_PASSWORD` | | Password of the dashboard, required |
+| `PLAINSTATS_USER` | `admin` | User name for the dashboard |
+| `PLAINSTATS_PASSWORD` | | Password for the dashboard, required |
 | `PLAINSTATS_ADDRESS` | `127.0.0.1:8080` | Address and port to listen on |
 | `PLAINSTATS_DATABASE` | `plainstats.db` | Path of the SQLite file |
 
 ## Before you put it on the internet
 
 - Run it behind a reverse proxy with HTTPS, such as Caddy. Otherwise the password is sent unencrypted.
+- Use a long random password. Wrong ones are answered slowly, but can be tried without limit.
 - Limit the request rate of `/v3/` in the proxy. The protocol has no authentication, so everyone who knows the address and the keys of an app can send events. The keys are part of every released app.
 - Keep the `Host` header and set `X-Forwarded-Proto`, as Caddy does. Otherwise the dashboard may reject changes or show a wrong base URL.
 - Do not redirect `/v3/`: SDKs may lose events.
@@ -35,6 +40,7 @@ Open http://127.0.0.1:8080 and log in with any user name and your password. Unde
 
 - Events are only accepted from apps you have added. They are recognized by their app ID. Others are answered with status 404, for which SDKs may drop the events.
 - The namespace of an app groups it with others in the dashboard. You can change it at any time: events from released versions with the old one are still accepted.
+- A login lasts 30 days. Changing the user name or password ends all of them.
 - Deleting an app deletes its events too.
 - A batch that is sent twice is stored once.
 - Days are in UTC, by the clock of the device.

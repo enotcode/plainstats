@@ -13,7 +13,7 @@ use time::{OffsetDateTime, macros::format_description};
 use crate::{
     App,
     db::{Counts, DAY, Range, RegisteredApp},
-    web::{app_name, app_with_keys, has_events, respond},
+    web::{app_name, app_with_keys, has_events, now, respond},
 };
 
 const PERIODS: [i64; 4] = [7, 30, 90, 365];
@@ -78,7 +78,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
         .unwrap_or(DEFAULT_PERIOD);
     // Test events would distort the numbers, so the modes are never mixed.
     let is_test = parameters.mode == "test";
-    let now = (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64;
+    let now = now();
     let today = now / DAY;
     let first_day = today - days + 1;
 

@@ -5,6 +5,7 @@ pub mod config;
 pub mod db;
 pub mod event;
 pub mod ingest;
+pub mod login;
 pub mod overview;
 pub mod web;
 
@@ -75,6 +76,10 @@ pub fn router(app: App) -> Router {
         .route("/apps", get(apps::list).post(apps::create))
         .route("/apps/{id}", get(apps::show).post(apps::update))
         .route("/apps/{id}/delete", post(apps::delete))
+        .layer(middleware::from_fn_with_state(app.clone(), login::protect))
+        .route("/login", get(login::show).post(login::log_in))
+        .route("/logout", post(login::log_out))
+        // The login needs them too, and they are not secret.
         .route("/assets/app.css", get(web::css))
         .route("/assets/htmx.js", get(web::htmx))
         .route("/assets/uplot.js", get(web::uplot))
@@ -83,7 +88,7 @@ pub fn router(app: App) -> Router {
         .route("/assets/overview.js", get(web::overview_js))
         .route("/assets/theme.js", get(web::theme_js))
         .route("/assets/favicon.svg", get(web::favicon))
-        .layer(middleware::from_fn_with_state(app.clone(), web::protect));
+        .layer(middleware::from_fn(web::guard));
 
     ingest.merge(dashboard).with_state(app)
 }

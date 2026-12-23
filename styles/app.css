@@ -92,6 +92,10 @@
   @apply m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-page p-6 text-ink shadow-2xl backdrop:bg-black/50 sm:p-8;
 }
 
+@utility icon {
+  @apply block cursor-pointer rounded p-2 text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-accent;
+}
+
 @utility copy {
   @apply min-w-18 shrink-0 cursor-pointer rounded border border-line px-2 py-1 text-xs hover:border-accent hover:text-accent focus-visible:outline-2 focus-visible:outline-accent;
 }

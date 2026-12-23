@@ -12,18 +12,27 @@
 </head>
 <body class="bg-page text-ink">
   <header class="border-b border-line">
-    <div class="mx-auto flex max-w-6xl items-stretch gap-6 px-4 sm:gap-10 sm:px-8">
+    <div class="mx-auto flex min-h-13.25 max-w-6xl items-stretch gap-4 px-4 sm:gap-10 sm:px-8">
       <a class="flex items-center gap-2.5 font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-accent" href="/">
         <svg class="size-4 fill-accent" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 9h4v6H1zM6 5h4v10H6zM11 1h4v14h-4z"/></svg>
         <span class="max-sm:sr-only">Plainstats</span>
       </a>
-      <nav class="flex gap-5 text-sm sm:gap-7" aria-label="Pages">
+      <nav class="flex gap-4 text-sm sm:gap-7" aria-label="Pages">
         {% block nav %}{% endblock %}
       </nav>
-      <button type="button" class="-mr-2 ml-auto cursor-pointer self-center rounded p-2 text-muted hover:text-accent focus-visible:outline-2 focus-visible:outline-accent" data-theme-switch aria-label="Switch between light and dark theme" title="Switch between light and dark theme" hidden>
-        <svg class="hidden size-5 fill-none stroke-current in-data-[theme=dark]:block" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.64 5.64l1.06 1.06M17.3 17.3l1.06 1.06M5.64 18.36l1.06-1.06M17.3 6.7l1.06-1.06"/></svg>
-        <svg class="hidden size-5 fill-none stroke-current in-data-[theme=light]:block" viewBox="0 0 24 24" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
-      </button>
+      <div class="-mr-2 ml-auto flex items-center">
+        <button type="button" class="icon" data-theme-switch aria-label="Switch between light and dark theme" title="Switch between light and dark theme" hidden>
+          <svg class="hidden size-5 fill-none stroke-current in-data-[theme=dark]:block" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.64 5.64l1.06 1.06M17.3 17.3l1.06 1.06M5.64 18.36l1.06-1.06M17.3 6.7l1.06-1.06"/></svg>
+          <svg class="hidden size-5 fill-none stroke-current in-data-[theme=light]:block" viewBox="0 0 24 24" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+        </button>
+        {% block account %}
+        <form method="post" action="/logout">
+          <button class="icon" aria-label="Log out" title="Log out">
+            <svg class="size-5 fill-none stroke-current" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5M10 12h10M16 8l4 4-4 4"/></svg>
+          </button>
+        </form>
+        {% endblock %}
+      </div>
     </div>
   </header>
   <main class="mx-auto max-w-6xl px-4 pt-8 pb-16 sm:px-8 sm:pt-12">

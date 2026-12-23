@@ -1,21 +1,35 @@
-use std::env;
+use std::{collections::HashMap, env};
 
 pub struct Config {
     pub address: String,
     pub database: String,
+    pub user: String,
     pub password: String,
 }
 
 impl Config {
-    pub fn from_env() -> Result<Self, String> {
-        let get = |name: &str, default: &str| env::var(name).unwrap_or_else(|_| default.to_owned());
+    /// Reads environment variables, and the file .env for those that are not set.
+    pub fn load() -> Result<Self, String> {
+        let file: HashMap<String, String> = match dotenvy::dotenv_iter() {
+            Ok(lines) => lines.collect::<Result<_, _>>(),
+            Err(error) if error.not_found() => Ok(HashMap::new()),
+            Err(error) => Err(error),
+        }
+        .map_err(|error| format!("reading .env failed: {error}"))?;
+        let get = |name: &str, default: &str| {
+            env::var(name)
+                .ok()
+                .or_else(|| file.get(name).cloned())
+                .unwrap_or_else(|| default.to_owned())
+        };
         let config = Self {
             address: get("PLAINSTATS_ADDRESS", "127.0.0.1:8080"),
             database: get("PLAINSTATS_DATABASE", "plainstats.db"),
+            user: get("PLAINSTATS_USER", "admin"),
             password: get("PLAINSTATS_PASSWORD", ""),
         };
-        if config.password.is_empty() {
-            return Err("set PLAINSTATS_PASSWORD to the password of the dashboard".into());
+        if config.user.is_empty() || config.password.is_empty() {
+            return Err("set PLAINSTATS_USER and PLAINSTATS_PASSWORD in the file .env, see .env.example".into());
         }
         Ok(config)
     }

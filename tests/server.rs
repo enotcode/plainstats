@@ -3,7 +3,6 @@ use axum::{
     body::{Body, to_bytes},
     http::{Method, Request, StatusCode, header},
 };
-use base64::{Engine, prelude::BASE64_STANDARD};
 use plainstats::{
     App, Config,
     db::{AppDetails, Database},
@@ -17,6 +16,7 @@ fn server() -> Router {
     let config = Config {
         address: String::new(),
         database: String::new(),
+        user: "me".into(),
         password: "secret".into(),
     };
     let database = Database::open(":memory:").unwrap();
@@ -53,10 +53,29 @@ async fn ingest(server: &Router, path: &str, body: &Value) -> (StatusCode, Strin
     send(server, request).await
 }
 
+/// Sends the form of the login. Returns the status, where it leads and the cookie.
+async fn log_in(server: &Router, form: &str) -> (StatusCode, String, String) {
+    let request = Request::post("/login")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::from(form.to_owned()))
+        .unwrap();
+    let response = server.clone().oneshot(request).await.unwrap();
+    let get = |name| {
+        let value = response.headers().get(name);
+        value.map_or(String::new(), |value| value.to_str().unwrap().to_owned())
+    };
+    (response.status(), get(header::LOCATION), get(header::SET_COOKIE))
+}
+
+async fn cookie(server: &Router) -> String {
+    let (_, _, cookie) = log_in(server, "user=me&password=secret").await;
+    cookie.split_once(';').unwrap().0.to_owned()
+}
+
 async fn open(server: &Router, path: &str) -> String {
-    let login = format!("Basic {}", BASE64_STANDARD.encode("me:secret"));
     let request = Request::get(path)
-        .header(header::AUTHORIZATION, login)
+        .header(header::COOKIE, cookie(server).await)
         .body(Body::empty())
         .unwrap();
     let (status, body) = send(server, request).await;
@@ -67,10 +86,7 @@ async fn open(server: &Router, path: &str) -> String {
 /// Submits a form of the dashboard. Returns the status and where it leads, or the page.
 async fn post(server: &Router, path: &str, form: &str) -> (StatusCode, String) {
     let request = Request::post(path)
-        .header(
-            header::AUTHORIZATION,
-            format!("Basic {}", BASE64_STANDARD.encode("me:secret")),
-        )
+        .header(header::COOKIE, cookie(server).await)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(header::HOST, "stats.example")
         .header(header::ORIGIN, "https://stats.example")
@@ -158,34 +174,114 @@ async fn unknown_app_is_an_error() {
     assert_eq!(count(&open(&server, "/live").await), 0);
 }
 
+/// The answer to a request with this cookie: its status and where it leads.
+async fn visit(server: &Router, path: &str, cookie: &str) -> (StatusCode, String) {
+    let request = Request::get(path)
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    let response = server.clone().oneshot(request).await.unwrap();
+    let location = response.headers().get(header::LOCATION);
+    let location = location.map_or(String::new(), |value| value.to_str().unwrap().to_owned());
+    (response.status(), location)
+}
+
 #[tokio::test]
-async fn dashboard_needs_the_password() {
+async fn dashboard_needs_a_login() {
     let server = server();
-    for path in [
-        "/",
-        "/live",
-        "/rows",
-        "/assets/app.css",
-        "/apps",
-        "/apps/ABC",
-        "/assets/apps.js",
-        "/assets/filters.js",
-        "/assets/overview.js",
-        "/assets/theme.js",
-        "/assets/favicon.svg",
-    ] {
-        for login in [None, Some("me:wrong"), Some("me:")] {
-            let mut request = Request::get(path);
-            if let Some(login) = login {
-                request = request.header(
-                    header::AUTHORIZATION,
-                    format!("Basic {}", BASE64_STANDARD.encode(login)),
-                );
-            }
-            let (status, _) = send(&server, request.body(Body::empty()).unwrap()).await;
-            assert_eq!(status, StatusCode::UNAUTHORIZED, "{path}");
+    let to = |path: &str| (StatusCode::SEE_OTHER, path.to_owned());
+    for cookie in ["", "plainstats_session=", "plainstats_session=wrong"] {
+        assert_eq!(visit(&server, "/", cookie).await, to("/login"));
+        assert_eq!(visit(&server, "/apps", cookie).await, to("/login?next=/apps"));
+        assert_eq!(visit(&server, "/apps/ABC", cookie).await, to("/login?next=/apps/ABC"));
+        let filtered = visit(&server, "/live?app=ABC&mode=test", cookie).await;
+        assert_eq!(filtered, to("/login?next=/live%3Fapp%3DABC%26mode%3Dtest"));
+        assert_eq!(visit(&server, "/rows", cookie).await.0, StatusCode::SEE_OTHER);
+        for public in ["/login", "/assets/app.css", "/assets/theme.js", "/assets/favicon.svg"] {
+            assert_eq!(visit(&server, public, cookie).await.0, StatusCode::OK, "{public}");
         }
     }
+
+    let request = Request::post("/apps/ABC/delete")
+        .header("sec-fetch-site", "same-origin")
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .body(Body::from("name=First+game"))
+        .unwrap();
+    assert_eq!(send(&server, request).await.0, StatusCode::SEE_OTHER);
+    assert!(
+        open(&server, "/apps").await.contains("First game"),
+        "nothing was deleted"
+    );
+
+    // The feed reloads its page, instead of showing the login in the table.
+    let request = Request::get("/rows")
+        .header("hx-request", "true")
+        .body(Body::empty())
+        .unwrap();
+    let response = server.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(response.headers()["hx-refresh"], "true");
+}
+
+#[tokio::test]
+async fn logging_in_and_out() {
+    let server = server();
+    for form in ["user=me&password=wrong", "user=other&password=secret"] {
+        let (status, _, cookie) = log_in(&server, form).await;
+        assert_eq!((status, cookie.as_str()), (StatusCode::UNPROCESSABLE_ENTITY, ""));
+    }
+
+    let (status, location, cookie) = log_in(&server, "user=me&password=secret&next=/live?mode%3Dtest").await;
+    assert_eq!((status, location.as_str()), (StatusCode::SEE_OTHER, "/live?mode=test"));
+    assert!(cookie.contains("; HttpOnly; SameSite=Lax"), "{cookie}");
+    let cookie = cookie.split_once(';').unwrap().0;
+    assert_eq!(visit(&server, "/apps", cookie).await.0, StatusCode::OK);
+
+    let request = Request::post("/logout")
+        .header("sec-fetch-site", "same-origin")
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(send(&server, request).await.0, StatusCode::SEE_OTHER);
+    assert_eq!(visit(&server, "/apps", cookie).await.0, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn login_does_not_lead_to_other_websites() {
+    let server = server();
+    for next in [
+        "https://evil.example",
+        "//evil.example",
+        "/\\evil.example",
+        "/%09/evil.example",
+        "evil",
+        "",
+    ] {
+        let (_, location, _) = log_in(&server, &format!("user=me&password=secret&next={next}")).await;
+        assert_eq!(location, "/", "{next}");
+    }
+}
+
+#[tokio::test]
+async fn new_password_ends_all_sessions() {
+    let path = std::env::temp_dir().join(format!("plainstats-login-{}.db", std::process::id()));
+    let path = path.to_str().unwrap();
+    let start = |password: &str| {
+        let config = Config {
+            address: String::new(),
+            database: String::new(),
+            user: "me".into(),
+            password: password.into(),
+        };
+        router(App::new(config, Database::open(path).unwrap()))
+    };
+    let cookie = cookie(&start("secret")).await;
+    let restarted = visit(&start("secret"), "/apps", &cookie).await;
+    let changed = visit(&start("new"), "/apps", &cookie).await;
+    for suffix in ["", "-wal", "-shm"] {
+        let _ = std::fs::remove_file(format!("{path}{suffix}"));
+    }
+    assert_eq!((restarted.0, changed.0), (StatusCode::OK, StatusCode::SEE_OTHER));
 }
 
 #[tokio::test]
@@ -459,10 +555,7 @@ async fn other_websites_cannot_change_apps() {
     ];
     for (name, value) in headers {
         let request = Request::post("/apps/ABC/delete")
-            .header(
-                header::AUTHORIZATION,
-                format!("Basic {}", BASE64_STANDARD.encode("me:secret")),
-            )
+            .header(header::COOKIE, cookie(&server).await)
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header(header::HOST, "stats.example")
             .header(name, value)

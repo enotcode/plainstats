@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block title %}Log in{% endblock %}
+{% block account %}{% endblock %}
+{% block content %}
+    <form class="mx-auto mt-6 grid max-w-sm gap-5 sm:mt-16" method="post" action="/login">
+      <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Log in</h1>
+      {% if is_wrong %}<p class="text-sm text-danger" role="alert">The user name or password is wrong.</p>{% endif %}
+      <input type="hidden" name="next" value="{{ next }}">
+      <label class="block text-sm font-semibold">User name
+        <input class="field font-normal" name="user" value="{{ user }}" required autocomplete="username" autocapitalize="none" spellcheck="false"{% if !is_wrong %} autofocus{% endif %}>
+      </label>
+      <label class="block text-sm font-semibold">Password
+        <input class="field font-normal" name="password" type="password" required autocomplete="current-password"{% if is_wrong %} autofocus{% endif %}>
+      </label>
+      <button class="button mt-1">Log in</button>
+    </form>
+{% endblock %}

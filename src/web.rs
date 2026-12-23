@@ -5,10 +5,7 @@ use axum::{
     middleware::Next,
     response::{Html, IntoResponse, Response},
 };
-use base64::{Engine, prelude::BASE64_STANDARD};
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
-use subtle::ConstantTimeEq;
 use time::{OffsetDateTime, macros::format_description};
 
 use crate::{
@@ -18,28 +15,9 @@ use crate::{
 
 const ROW_LIMIT: u32 = 200;
 
-/// HTTP Basic authentication with any user name.
-pub async fn protect(State(app): State<App>, request: Request, next: Next) -> Response {
-    let password = request
-        .headers()
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok()?.strip_prefix("Basic "))
-        .and_then(|text| BASE64_STANDARD.decode(text).ok())
-        .and_then(|bytes| Some(String::from_utf8(bytes).ok()?.split_once(':')?.1.to_owned()));
-    // Hashes have the same length, so the comparison does not reveal the length of the password.
-    let allowed = password.is_some_and(|password| {
-        Sha256::digest(password)
-            .ct_eq(&Sha256::digest(&app.config.password))
-            .into()
-    });
-    if !allowed {
-        let challenge = [(
-            header::WWW_AUTHENTICATE,
-            "Basic realm=\"Plainstats\", charset=\"UTF-8\"",
-        )];
-        return (StatusCode::UNAUTHORIZED, challenge, "Password required").into_response();
-    }
-    // Browsers add the login to requests from other websites too.
+/// Protects the dashboard, including its login, from other websites.
+pub async fn guard(request: Request, next: Next) -> Response {
+    // Browsers add the cookie to some requests from other websites too.
     if request.method() != Method::GET && !is_same_origin(request.headers()) {
         return (StatusCode::FORBIDDEN, "Requests from other websites are not allowed").into_response();
     }
@@ -52,6 +30,18 @@ pub async fn protect(State(app): State<App>, request: Request, next: Next) -> Re
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("same-origin"));
     response
+}
+
+/// Whether the browser uses HTTPS, which ends at the proxy.
+pub fn is_https(headers: &HeaderMap) -> bool {
+    headers
+        .get("x-forwarded-proto")
+        .is_some_and(|scheme| scheme.as_bytes() == b"https")
+}
+
+/// In milliseconds since 1970.
+pub fn now() -> i64 {
+    (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
 }
 
 fn is_same_origin(headers: &HeaderMap) -> bool {

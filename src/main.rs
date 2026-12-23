@@ -9,7 +9,7 @@ async fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
-    let config = Config::from_env()?;
+    let config = Config::load()?;
     let database = Database::open(&config.database)?;
     let listener = tokio::net::TcpListener::bind(&config.address).await?;
     println!("Dashboard: http://{}/", listener.local_addr()?);

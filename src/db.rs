@@ -20,6 +20,10 @@ const SCHEMA: &str = "
         key TEXT PRIMARY KEY,
         value TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS sessions (
+        hash BLOB PRIMARY KEY,
+        expires_at INTEGER NOT NULL
+    ) STRICT;
     CREATE TABLE IF NOT EXISTS apps (
         id TEXT PRIMARY KEY,
         namespace TEXT NOT NULL,
@@ -196,6 +200,29 @@ impl Database {
                 })
             })?
             .collect()
+    }
+
+    pub fn has_session(&self, hash: &[u8], now: i64) -> rusqlite::Result<bool> {
+        self.connection
+            .prepare_cached("SELECT EXISTS (SELECT 1 FROM sessions WHERE hash = ?1 AND expires_at > ?2)")?
+            .query_row(params![hash, now], |row| row.get(0))
+    }
+
+    /// Also forgets the sessions that have expired.
+    pub fn add_session(&self, hash: &[u8], now: i64, expires_at: i64) -> rusqlite::Result<()> {
+        self.connection
+            .execute("DELETE FROM sessions WHERE expires_at <= ?1", [now])?;
+        self.connection.execute(
+            "INSERT INTO sessions (hash, expires_at) VALUES (?1, ?2)",
+            params![hash, expires_at],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_session(&self, hash: &[u8]) -> rusqlite::Result<()> {
+        self.connection
+            .execute("DELETE FROM sessions WHERE hash = ?1", [hash])?;
+        Ok(())
     }
 
     /// All apps by name.
