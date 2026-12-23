@@ -128,6 +128,7 @@ async fn dashboard_needs_the_password() {
         "/live",
         "/rows",
         "/assets/app.css",
+        "/assets/filters.js",
         "/assets/overview.js",
         "/assets/favicon.svg",
     ] {

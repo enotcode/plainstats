@@ -7,24 +7,27 @@
   <title>{% block title %}{% endblock %} · Plainstats</title>
   <link rel="icon" href="/assets/favicon.svg">
   <link rel="stylesheet" href="/assets/app.css">
+  <script src="/assets/filters.js" defer></script>
   {% block head %}{% endblock %}
 </head>
 <body class="bg-page text-ink">
-  <main class="mx-auto max-w-6xl px-4 py-8 sm:px-8">
-    <header class="flex flex-wrap items-end justify-between gap-6 border-b-2 border-ink pb-5">
-      <div>
-        <nav class="flex gap-5">
-          <span class="font-semibold">Plainstats</span>
-          {% block nav %}{% endblock %}
-        </nav>
-        <h1 class="mt-1 text-4xl font-bold tracking-tight">{% block heading %}{% endblock %}</h1>
-      </div>
-      <form class="flex flex-wrap items-end gap-3" method="get">
-        {% include "app_field.html" %}
-        {% block fields %}{% endblock %}
-        <button class="rounded bg-ink px-4 py-2 text-sm font-semibold text-page hover:bg-accent focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent">Apply</button>
-      </form>
-    </header>
+  <header class="border-b border-line">
+    <div class="mx-auto flex max-w-6xl items-stretch gap-6 px-4 sm:gap-10 sm:px-8">
+      <a class="flex items-center gap-2.5 font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-accent" href="/">
+        <svg class="size-4 fill-accent" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 9h4v6H1zM6 5h4v10H6zM11 1h4v14h-4z"/></svg>
+        Plainstats
+      </a>
+      <nav class="flex gap-5 text-sm sm:gap-7" aria-label="Pages">
+        {% block nav %}{% endblock %}
+      </nav>
+    </div>
+  </header>
+  <main class="mx-auto max-w-6xl px-4 pt-8 pb-16 sm:px-8 sm:pt-12">
+    <h1 class="sr-only">{% block heading %}{% endblock %}</h1>
+    <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-2xl font-semibold tracking-tight sm:text-3xl" role="group" aria-label="Filters">
+      {% include "app_menu.html" %}
+      {% block filters %}{% endblock %}
+    </div>
 
     {% block content %}{% endblock %}
   </main>

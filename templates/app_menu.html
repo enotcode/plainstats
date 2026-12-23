@@ -1,0 +1,8 @@
+<details class="menu" name="filter">
+        <summary aria-label="App: {% if app.is_empty() %}All apps{% else %}{{ app }}{% endif %}"><span class="truncate">{% if app.is_empty() %}All apps{% else %}{{ app }}{% endif %}</span></summary>
+        <div>
+          <a href="?app={{ self.other_filters() }}"{% if app.is_empty() %} aria-current="true"{% endif %}>All apps</a>
+          {% for id in apps %}<a href="?app={{ id|urlencode }}{{ self.other_filters() }}"{% if *id == app %} aria-current="true"{% endif %}>{{ id }}</a>
+          {% endfor %}
+        </div>
+      </details>

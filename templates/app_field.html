@@ -1,6 +1,0 @@
-        <label class="text-sm">App
-          <select name="app" class="field">
-            <option value="">All apps</option>
-            {% for id in apps %}<option value="{{ id }}"{% if *id == app %} selected{% endif %}>{{ id }}</option>{% endfor %}
-          </select>
-        </label>

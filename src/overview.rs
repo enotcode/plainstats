@@ -55,6 +55,14 @@ struct OverviewPage {
     other_mode_has_events: bool,
 }
 
+impl OverviewPage {
+    /// The rest of a link that changes the app.
+    fn other_filters(&self) -> String {
+        let mode = if self.is_test { "test" } else { "production" };
+        format!("&mode={mode}&days={}", self.days)
+    }
+}
+
 pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
     let days = parameters
         .days

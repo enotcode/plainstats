@@ -1,10 +1,10 @@
 <tr hidden hx-get="/rows?after={{ after }}&amp;app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}" hx-trigger="every 2s" hx-swap="outerHTML"></tr>
 {% for row in rows %}
-<tr class="event border-t border-line align-top">
+<tr class="event{% if is_new %} event-new{% endif %} border-t border-line align-top">
   <td class="cell whitespace-nowrap tabular-nums text-muted">{{ row.time }}</td>
   <td class="cell">
     <details>
-      <summary class="cursor-pointer font-semibold break-all focus-visible:outline-2 focus-visible:outline-accent">{{ row.name }}{% if row.is_test %} <span class="ml-1 rounded bg-test px-1.5 py-0.5 text-xs font-normal text-ink">test</span>{% endif %}</summary>
+      <summary class="ml-4 list-outside cursor-pointer font-semibold wrap-anywhere focus-visible:outline-2 focus-visible:outline-accent">{{ row.name }}{% if row.is_test %} <span class="ml-1 rounded bg-test px-1.5 py-0.5 text-xs font-normal text-ink">test</span>{% endif %}</summary>
       <dl class="my-3 grid grid-cols-[auto_1fr] gap-x-6 gap-y-1">
         {% for (key, value) in row.parameters %}<dt class="text-muted">{{ key }}</dt><dd class="break-all">{{ value }}</dd>
         {% endfor %}
@@ -12,8 +12,8 @@
     </details>
   </td>
   <td class="cell text-right tabular-nums">{{ row.value }}</td>
-  <td class="cell font-mono text-xs/5">{{ row.user }}</td>
-  <td class="cell font-mono text-xs/5">{{ row.session }}</td>
-  <td class="cell font-mono text-xs/5">{{ row.app }}</td>
+  <td class="cell font-mono text-xs/5 max-sm:hidden">{{ row.user }}</td>
+  <td class="cell font-mono text-xs/5 max-sm:hidden">{{ row.session }}</td>
+  <td class="cell font-mono text-xs/5 whitespace-nowrap max-sm:hidden">{{ row.app }}</td>
 </tr>
 {% endfor %}

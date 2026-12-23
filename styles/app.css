@@ -3,6 +3,7 @@
 
 @theme {
   --color-page: light-dark(#fbfcfa, #14191a);
+  --color-raised: light-dark(#ffffff, #1c2324);
   --color-ink: light-dark(#172022, #e6ecea);
   --color-muted: light-dark(#5b6a6c, #93a3a4);
   --color-line: light-dark(#dde4e1, #2b3536);
@@ -18,12 +19,51 @@
   @apply px-3 py-2 first:pl-0 last:pr-0;
 }
 
-@utility field {
-  @apply mt-1 block rounded border border-muted bg-page px-3 py-2 text-ink focus-visible:outline-2 focus-visible:outline-accent;
+@utility nav {
+  @apply -mb-px flex items-center border-b-2 border-transparent py-4 text-muted hover:text-ink aria-[current=page]:border-accent aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-accent;
 }
 
-@utility nav {
-  @apply text-muted underline-offset-4 hover:text-accent aria-[current=page]:text-ink aria-[current=page]:underline focus-visible:outline-2 focus-visible:outline-accent;
+/* A filter that reads as a part of the sentence around it. */
+@utility menu {
+  @apply relative max-w-full;
+
+  & > summary {
+    @apply flex cursor-pointer list-none items-center gap-3 border-b-2 border-line select-none hover:border-accent focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent;
+  }
+
+  & > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  /* Drawn with borders: the content security policy blocks images in data URLs. */
+  & > summary::after {
+    @apply mr-1 size-2.5 shrink-0 -translate-y-0.5 rotate-45 border-r-2 border-b-2 border-accent content-[""];
+  }
+
+  &[open] > summary {
+    @apply border-accent;
+  }
+
+  &[open] > summary::after {
+    @apply translate-y-0.5 rotate-225;
+  }
+
+  & > div {
+    @apply absolute top-full left-0 z-10 mt-2 max-h-80 w-max max-w-[calc(100vw-2rem)] min-w-full overflow-y-auto rounded-lg border border-line bg-raised p-1 text-sm font-normal tracking-normal shadow-lg;
+  }
+
+  & a {
+    @apply flex items-center justify-between gap-6 rounded px-3 py-2 wrap-anywhere hover:bg-line focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent;
+  }
+
+  & a[aria-current] {
+    @apply font-semibold;
+  }
+
+  /* A check mark, so the choice does not depend on the weight alone. */
+  & a[aria-current]::after {
+    @apply mr-0.5 h-3 w-1.5 shrink-0 -translate-y-0.5 rotate-45 border-r-2 border-b-2 border-accent content-[""];
+  }
 }
 
 @utility link {
@@ -33,4 +73,43 @@
 .feed:has(.event) .empty,
 .feed:not(:has(.event)) thead {
   display: none;
+}
+
+.event-new {
+  animation: arrive 2.5s ease-out;
+}
+
+@keyframes arrive {
+  from {
+    background-color: color-mix(in srgb, var(--color-accent) 22%, transparent);
+  }
+}
+
+/* Added to the charts by assets/overview.js. */
+.chart-band,
+.chart-tip {
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+}
+
+.chart-band {
+  height: 100%;
+  background: color-mix(in srgb, var(--color-ink) 8%, transparent);
+}
+
+.chart-tip {
+  z-index: 1;
+  padding: 0.25rem 0.625rem;
+  border-radius: 0.25rem;
+  background: var(--color-ink);
+  color: var(--color-page);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.chart-tip strong {
+  margin-right: 0.5rem;
 }

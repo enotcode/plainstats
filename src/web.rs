@@ -116,9 +116,19 @@ struct LivePage {
     apps: Vec<String>,
     namespace: String,
     app: String,
-    mode: String,
+    /// "test", "production" or empty for both.
+    mode: &'static str,
     after: i64,
+    /// The rows arrived while the page was open.
+    is_new: bool,
     rows: Vec<RowView>,
+}
+
+impl LivePage {
+    /// The rest of a link that changes the app.
+    fn other_filters(&self) -> String {
+        format!("&mode={}", self.mode)
+    }
 }
 
 #[derive(Template)]
@@ -127,11 +137,14 @@ struct RowsPart {
     app: String,
     mode: String,
     after: i64,
+    /// The rows arrived while the page was open.
+    is_new: bool,
     rows: Vec<RowView>,
 }
 
 pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
     let filter = parameters.filter();
+    let filter_mode = filter.is_test;
     let result = app
         .query(move |database| Ok((database.app_ids()?, database.latest(&filter, 0, ROW_LIMIT)?)))
         .await;
@@ -139,8 +152,13 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
         apps,
         namespace: app.config.namespace.clone(),
         app: parameters.app,
-        mode: parameters.mode,
+        mode: match filter_mode {
+            Some(true) => "test",
+            Some(false) => "production",
+            None => "",
+        },
         after: events.first().map_or(0, |event| event.id),
+        is_new: false,
         rows: events.into_iter().map(RowView::from).collect(),
     }))
 }
@@ -156,6 +174,7 @@ pub async fn rows(State(app): State<App>, Query(parameters): Query<Parameters>) 
         app: parameters.app,
         mode: parameters.mode,
         after: events.first().map_or(after, |event| event.id),
+        is_new: true,
         rows: events.into_iter().map(RowView::from).collect(),
     }))
 }
@@ -178,6 +197,13 @@ pub async fn uplot() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../assets/uplot.min.js"),
+    )
+}
+
+pub async fn filters_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../assets/filters.js"),
     )
 }
 
