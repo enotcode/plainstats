@@ -117,6 +117,13 @@ pub struct Counts {
     pub installs: i64,
 }
 
+/// How often events with the same name were sent.
+pub struct EventCounts {
+    pub name: Option<String>,
+    pub count: i64,
+    pub players: i64,
+}
+
 impl Database {
     pub fn open(path: &str) -> rusqlite::Result<Self> {
         let connection = Connection::open(path)?;
@@ -256,6 +263,15 @@ pub fn read<T>(path: &str, run: impl FnOnce(&Snapshot) -> rusqlite::Result<T>) -
     run(&Snapshot { transaction })
 }
 
+/// With the parameters app IDs, test mode, from and to.
+/// A list of apps, even if it has all of them, lets SQLite use the index for the dates too.
+const IN_RANGE: &str = "app_id IN (SELECT value FROM json_each(?1)) AND is_test = ?2
+    AND received_at >= ?3 AND received_at < ?4";
+
+fn app_ids(range: &Range) -> String {
+    serde_json::Value::from(range.app_ids.clone()).to_string()
+}
+
 impl Snapshot<'_> {
     /// Events stored after the one with the given ID, the newest first.
     pub fn latest(&self, filter: &Filter, after: i64, limit: u32) -> rusqlite::Result<Vec<StoredEvent>> {
@@ -321,24 +337,41 @@ impl Snapshot<'_> {
         self.count(range, &format!("received_at / {DAY}"))
     }
 
+    /// Whether there is anything to count.
+    pub fn has_events(&self, range: &Range) -> rusqlite::Result<bool> {
+        self.transaction
+            .prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM events WHERE {IN_RANGE})"))?
+            .query_row(params![app_ids(range), range.is_test, range.from, range.to], |row| {
+                row.get(0)
+            })
+    }
+
+    /// The most frequent first.
+    pub fn events(&self, range: &Range) -> rusqlite::Result<Vec<EventCounts>> {
+        self.transaction
+            .prepare_cached(&format!(
+                "SELECT name, count(*), count(DISTINCT user) FROM events WHERE {IN_RANGE}
+                 GROUP BY name ORDER BY count(*) DESC, name"
+            ))?
+            .query_map(params![app_ids(range), range.is_test, range.from, range.to], |row| {
+                Ok(EventCounts {
+                    name: row.get(0)?,
+                    count: row.get(1)?,
+                    players: row.get(2)?,
+                })
+            })?
+            .collect()
+    }
+
     fn count(&self, range: &Range, group: &str) -> rusqlite::Result<Vec<(i64, Counts)>> {
-        // A list of apps, even if it has all of them, lets SQLite use the index for the dates too.
         self.transaction
             .prepare_cached(&format!(
                 "SELECT {group} AS day, count(DISTINCT user), count(DISTINCT session), count(*) FILTER (WHERE name = ?5)
-                 FROM events
-                 WHERE app_id IN (SELECT value FROM json_each(?1)) AND is_test = ?2
-                   AND received_at >= ?3 AND received_at < ?4
+                 FROM events WHERE {IN_RANGE}
                  GROUP BY day ORDER BY day"
             ))?
             .query_map(
-                params![
-                    serde_json::Value::from(range.app_ids.clone()).to_string(),
-                    range.is_test,
-                    range.from,
-                    range.to,
-                    NEW_INSTALL
-                ],
+                params![app_ids(range), range.is_test, range.from, range.to, NEW_INSTALL],
                 |row| {
                     Ok((
                         row.get(0)?,

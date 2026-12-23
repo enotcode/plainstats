@@ -1,0 +1,23 @@
+{# Nothing was counted. Needs the import of empty.html. #}
+<section class="mt-10 sm:mt-14">
+      {% if other_mode_has_events %}
+      {% if is_test %}{% call empty::art("quiet") %}{% endcall %}{% else %}{% call empty::art("test") %}{% endcall %}{% endif %}
+      <h2 class="mt-8 text-xl font-semibold tracking-tight">{% if is_test %}No test events{% else %}Only test events{% endif %} in the last {{ days }} days</h2>
+      <p class="mt-2 max-w-prose text-muted">Test events are counted separately, so your own testing does not change the numbers.</p>
+      <a class="button mt-6" href="?app={{ app|urlencode }}&amp;days={{ days }}&amp;mode={% if is_test %}production{% else %}test{% endif %}{{ self.view() }}">Show {% if is_test %}production{% else %}test{% endif %} events</a>
+      {% else if !has_events %}
+      {% call empty::art("waiting") %}{% endcall %}
+      <h2 class="mt-8 text-xl font-semibold tracking-tight">No events yet</h2>
+      <p class="mt-2 max-w-prose text-muted">Copy the keys into your SDK and start the app. The first event appears under <a class="link" href="/live">Live</a> within seconds.</p>
+      <a class="button mt-6" href="/apps{% if !app_with_keys.is_empty() %}/{{ app_with_keys|urlencode_strict }}{% endif %}">Show keys</a>
+      {% else %}
+      {% call empty::art("quiet") %}{% endcall %}
+      <h2 class="mt-8 text-xl font-semibold tracking-tight">No events in the last {{ days }} days</h2>
+      {% if days != 365 %}
+      <p class="mt-2 text-muted">Older ones may show up in a longer period.</p>
+      <a class="button mt-6" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days=365{{ self.view() }}">Show 365 days</a>
+      {% else %}
+      <p class="mt-2 text-muted">The last ones are older than that.</p>
+      {% endif %}
+      {% endif %}
+    </section>

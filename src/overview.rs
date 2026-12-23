@@ -7,25 +7,14 @@ use axum::{
     extract::{Query, State},
     response::Response,
 };
-use serde::Deserialize;
 use time::{OffsetDateTime, macros::format_description};
 
 use crate::{
     App,
-    db::{Counts, DAY, Range, RegisteredApp},
-    web::{app_name, app_with_keys, has_events, now, respond},
+    db::{Counts, DAY, RegisteredApp},
+    selection::{PERIODS, Parameters, Selection, change},
+    web::{app_name, app_with_keys, has_events, respond},
 };
-
-const PERIODS: [i64; 4] = [7, 30, 90, 365];
-const DEFAULT_PERIOD: i64 = 30;
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct Parameters {
-    app: String,
-    mode: String,
-    days: String,
-}
 
 struct Total {
     label: &'static str,
@@ -67,62 +56,40 @@ impl OverviewPage {
         let mode = if self.is_test { "test" } else { "production" };
         format!("&mode={mode}&days={}", self.days)
     }
+
+    /// The rest of a link that changes another filter.
+    fn view(&self) -> &str {
+        ""
+    }
 }
 
 pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
-    let days = parameters
-        .days
-        .parse()
-        .ok()
-        .filter(|days| PERIODS.contains(days))
-        .unwrap_or(DEFAULT_PERIOD);
-    // Test events would distort the numbers, so the modes are never mixed.
-    let is_test = parameters.mode == "test";
-    let now = now();
-    let today = now / DAY;
-    let first_day = today - days + 1;
+    let selection = Selection::new(parameters);
+    let Selection { is_test, days, .. } = selection;
+    let (first_day, today) = (selection.first_day(), selection.today());
 
-    let selected = parameters.app.clone();
+    let selected = selection.clone();
     let result = app
         .read(move |database| {
             let apps = database.apps()?;
-            let range = Range {
-                app_ids: if selected.is_empty() {
-                    apps.iter().map(|app| app.id.clone()).collect()
-                } else {
-                    vec![selected]
-                },
-                is_test,
-                from: first_day * DAY,
-                to: (today + 1) * DAY,
-            };
-            // Today is not over yet, so the previous period ends at the same time of day.
-            let previous = Range {
-                from: range.from - days * DAY,
-                to: now - days * DAY,
-                ..range.clone()
-            };
-            let other_mode = Range {
-                is_test: !is_test,
-                ..range.clone()
-            };
+            let range = selected.range(&apps);
             let totals = database.totals(&range)?;
             Ok((
                 apps,
                 totals,
-                database.totals(&previous)?,
+                database.totals(&selected.previous(&range))?,
                 database.daily(&range)?,
-                totals.players == 0 && database.totals(&other_mode)?.players > 0,
+                totals.players == 0 && database.has_events(&selected.other_mode(&range))?,
             ))
         })
         .await;
 
     respond(
         result.map(|(apps, totals, previous, daily, other_mode_has_events)| OverviewPage {
-            has_events: has_events(&apps, &parameters.app),
-            app_with_keys: app_with_keys(&apps, &parameters.app),
+            has_events: has_events(&apps, &selection.app),
+            app_with_keys: app_with_keys(&apps, &selection.app),
             apps,
-            app: parameters.app,
+            app: selection.app,
             is_test,
             days,
             totals: [
@@ -141,16 +108,13 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
 }
 
 fn total(label: &'static str, current: i64, previous: i64, days: i64) -> Total {
-    let change = if previous == 0 {
-        format!("none in the previous {days} days")
-    } else {
-        let percent = ((current - previous) as f64 / previous as f64 * 100.0).round() as i64;
-        format!("{percent:+}% vs previous {days} days")
-    };
     Total {
         label,
         value: grouped(current),
-        change,
+        change: match change(current, previous) {
+            Some(change) => format!("{change} vs previous {days} days"),
+            None => format!("none in the previous {days} days"),
+        },
     }
 }
 

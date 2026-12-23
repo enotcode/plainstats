@@ -33,6 +33,10 @@
   @apply -mb-px flex items-center border-b-2 border-transparent py-4 text-muted hover:text-ink aria-[current=page]:border-accent aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-accent;
 }
 
+@utility tab {
+  @apply border-b-2 border-transparent py-1 font-semibold text-muted hover:text-ink aria-[current=true]:border-accent aria-[current=true]:text-ink focus-visible:outline-2 focus-visible:outline-accent;
+}
+
 /* A filter that reads as a part of the sentence around it. */
 @utility menu {
   @apply relative max-w-full;

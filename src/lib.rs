@@ -4,9 +4,11 @@ pub mod apps;
 pub mod config;
 pub mod db;
 pub mod event;
+pub mod events;
 pub mod ingest;
 pub mod login;
 pub mod overview;
+pub mod selection;
 pub mod web;
 
 use std::sync::{Arc, Mutex};
@@ -101,6 +103,7 @@ pub fn router(app: App) -> Router {
 
     let dashboard = Router::new()
         .route("/", get(overview::page))
+        .route("/events", get(events::page))
         .route("/live", get(web::live))
         .route("/rows", get(web::rows))
         .route("/apps", get(apps::list).post(apps::create))
@@ -114,6 +117,7 @@ pub fn router(app: App) -> Router {
         .route("/assets/htmx.js", get(web::htmx))
         .route("/assets/uplot.js", get(web::uplot))
         .route("/assets/apps.js", get(web::apps_js))
+        .route("/assets/events.js", get(web::events_js))
         .route("/assets/filters.js", get(web::filters_js))
         .route("/assets/overview.js", get(web::overview_js))
         .route("/assets/theme.js", get(web::theme_js))

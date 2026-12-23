@@ -430,7 +430,7 @@ async fn overview_filters() {
     assert_eq!(totals(&open(&server, "/?app=OTHER").await)[0], "1");
     let page = open(&server, "/?app=OTHER&mode=test").await;
     assert!(page.contains("No test events in the last 30 days"));
-    assert!(page.contains("/?app=OTHER&amp;days=30&amp;mode=production"));
+    assert!(page.contains("\"?app=OTHER&amp;days=30&amp;mode=production\""));
     assert!(open(&server, "/?app=NOTHING").await.contains("No events yet"));
 
     let quiet = crate::server();
@@ -452,6 +452,72 @@ async fn overview_without_production_events() {
             .contains("Only test events in the last 30 days")
     );
     assert_eq!(totals(&open(&server, "/?mode=test").await)[0], "1");
+}
+
+/// The listed events: name, count, change and players.
+fn listed(html: &str) -> Vec<Vec<&str>> {
+    html.split("data-event=\"")
+        .skip(1)
+        .map(|row| {
+            let cells = row.split("<td ").skip(1);
+            let cells = cells.map(|cell| cell.split_once('>').unwrap().1.split_once("</td>").unwrap().0);
+            [row.split_once('"').unwrap().0].into_iter().chain(cells).collect()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn events_are_counted_by_name() {
+    let server = server();
+    let named = |name: Value, user: &str, ago: Duration| {
+        let mut event = played(user, "S", ago);
+        event["type"] = name;
+        event
+    };
+    let hour = Duration::hours(1);
+    let batch = json!([
+        named(json!("Shop.opened"), "anna", Duration::ZERO),
+        named(json!("Level.done"), "anna", Duration::ZERO),
+        named(json!("Level.done"), "anna", Duration::seconds(1)),
+        named(json!("Level.done"), "ben", Duration::ZERO),
+        named(json!("Level.done"), "ben", Duration::days(30) + hour),
+        named(json!("Level.done"), "ben", Duration::days(31)),
+        named(json!("Gone"), "ben", Duration::days(31)),
+        named(Value::Null, "anna", Duration::ZERO),
+        named(json!("TelemetryDeck.Session.started"), "anna", Duration::ZERO),
+        event("Test"),
+    ]);
+    assert_eq!(ingest(&server, "/v3/com.example/", &batch).await.0, StatusCode::OK);
+    let page = open(&server, "/events").await;
+    let expected = [
+        ["Level.done", "3", "+50%", "2"],
+        ["(no name)", "1", "new", "1"],
+        ["Shop.opened", "1", "new", "1"],
+    ];
+    assert_eq!(listed(&page), expected);
+    let sdk = open(&server, "/events?from=sdk").await;
+    assert_eq!(listed(&sdk), [["TelemetryDeck.Session.started", "1", "new", "1"]]);
+    let test = open(&server, "/events?mode=test").await;
+    assert_eq!(listed(&test), [["Test", "1", "–", "1"]]);
+    assert!(listed(&open(&server, "/events?app=OTHER").await).is_empty());
+}
+
+#[tokio::test]
+async fn events_page_without_own_events() {
+    let server = server();
+    assert!(open(&server, "/events").await.contains("No events yet"));
+    let mut started = played("anna", "S", Duration::ZERO);
+    started["type"] = json!("TelemetryDeck.Session.started");
+    ingest(&server, "/v3/com.example/", &json!([started])).await;
+    // Instead of an empty list.
+    assert_eq!(listed(&open(&server, "/events").await).len(), 1);
+    let own = open(&server, "/events?from=app").await;
+    assert!(own.contains("Your app sent no events of its own in the last 30 days"));
+    assert!(
+        open(&server, "/events?mode=test")
+            .await
+            .contains("No test events in the last 30 days")
+    );
 }
 
 #[tokio::test]

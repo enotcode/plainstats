@@ -15,6 +15,9 @@ use crate::{
 
 const ROW_LIMIT: u32 = 200;
 
+/// Shown for events without a name.
+pub const NO_NAME: &str = "(no name)";
+
 /// Protects the dashboard, including its login, from other websites.
 pub async fn guard(request: Request, next: Next) -> Response {
     // Browsers add the cookie to some requests from other websites too.
@@ -104,7 +107,7 @@ impl From<StoredEvent> for RowView {
             serde_json::from_str(&event.parameters).unwrap_or_default();
         Self {
             time: format_time(event.received_at),
-            name: event.name.unwrap_or_else(|| "(no name)".into()),
+            name: event.name.unwrap_or_else(|| NO_NAME.into()),
             app: event.app,
             user: short(&event.user),
             session: event.session.as_deref().map(short).unwrap_or_default(),
@@ -221,6 +224,13 @@ pub async fn apps_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
         include_str!("../assets/apps.js"),
+    )
+}
+
+pub async fn events_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../assets/events.js"),
     )
 }
 
