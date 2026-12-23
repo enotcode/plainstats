@@ -165,6 +165,8 @@ async fn one_invalid_event_rejects_the_batch() {
         ("type", json!("has space")),
         ("bad key", json!(1)),
         ("large", json!("x".repeat(1_000_000))),
+        ("type", json!("x".repeat(1001))),
+        (&"x".repeat(1001), json!(1)),
     ];
     for (key, value) in changes {
         let mut invalid = event("Invalid");
@@ -178,6 +180,42 @@ async fn one_invalid_event_rejects_the_batch() {
         StatusCode::UNPROCESSABLE_ENTITY
     );
     assert_eq!(count(&open(&server, "/live").await), 0);
+}
+
+#[tokio::test]
+async fn batches_can_have_thousands_of_events() {
+    let server = server();
+    // As from a device that had no connection for a long time.
+    let mut large = event("Offline");
+    large["text"] = json!("x".repeat(2500));
+    let batch = Value::Array(vec![large; 10_000]);
+    assert!(batch.to_string().len() > 25_000_000);
+    let answer = ingest(&server, "/v3/com.example/", &batch).await;
+    assert_eq!(answer, (StatusCode::OK, "10000".into()));
+
+    let too_large = json!([event(&"x".repeat(33 * 1024 * 1024))]);
+    let (status, _) = ingest(&server, "/v3/com.example/", &too_large).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+#[tokio::test]
+async fn pages_stay_small() {
+    let server = server();
+    let mut long = event("Long");
+    long["text"] = json!(format!("{}end", "ж".repeat(1000)));
+    let mut many = event("Many");
+    for number in 0..5000 {
+        many[format!("key{number}")] = json!(number);
+    }
+    ingest(&server, "/v3/com.example/", &json!([long, many, many, event("Usual")])).await;
+
+    let live = open(&server, "/live").await;
+    assert!(live.contains(&format!("{}…", "ж".repeat(1000))) && !live.contains("жend"));
+    assert_eq!(live.matches("more parameters are not shown").count(), 2);
+    assert!(live.len() < 300_000, "{}", live.len());
+
+    let breakdown = open(&server, "/breakdown?name=Many&mode=test&days=365").await;
+    assert_eq!(breakdown.matches("<a href").count(), 200);
 }
 
 #[tokio::test]

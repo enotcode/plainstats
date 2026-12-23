@@ -15,13 +15,15 @@ use crate::{
     events::SDK_PREFIX,
     overview::{DayView, Total, grouped, rows, total},
     selection::{PERIODS, Parameters, Selection},
-    web::{NO_NAME, app_name, app_with_keys, has_events, respond},
+    web::{MAX_VALUE_LENGTH, NO_NAME, app_name, app_with_keys, has_events, respond, shorten},
 };
 
 /// How many values are listed. The others are summed up.
 const VALUE_LIMIT: usize = 20;
 /// The same if they are ordered by value: a gap in the middle would be misleading.
 const ORDERED_VALUE_LIMIT: usize = 50;
+/// How many parameters can be chosen. More are only possible if an app puts changing values into the names.
+const PARAMETER_LIMIT: usize = 200;
 
 #[derive(Deserialize, Default)]
 #[serde(default)]
@@ -189,7 +191,7 @@ pub async fn breakdown(
         .read(move |database| {
             let name = name.as_deref();
             let range = selected.range(&database.apps()?);
-            let parameters = database.parameters(&range, name)?;
+            let parameters = database.parameters(&range, name, PARAMETER_LIMIT)?;
             let by = if view.by.is_empty() {
                 // Those of the app say more about an event than those of the SDK.
                 let own = parameters.iter().find(|key| !key.starts_with(SDK_PREFIX));
@@ -252,7 +254,7 @@ fn values(breakdown: Breakdown) -> Vec<ValueView> {
             is_value: value.value.as_ref().is_some_and(|text| !text.is_empty()),
             label: match value.value {
                 Some(text) if text.is_empty() => "(empty)".into(),
-                Some(text) => text,
+                Some(text) => shorten(text, MAX_VALUE_LENGTH),
                 None => "(not set)".into(),
             },
             count: grouped(value.count),

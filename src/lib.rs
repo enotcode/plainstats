@@ -34,8 +34,15 @@ pub use config::Config;
 use db::{Database, Snapshot};
 use tokio::sync::Semaphore;
 
-/// SDKs send up to 100 events of at most 1 MB each, but a usual batch is around 200 KB.
-const MAX_BODY_BYTES: usize = 10 * 1024 * 1024;
+/// A usual batch is around 200 KB. After a long time without a connection, the Kotlin SDK sends up to
+/// 10,000 events at once, which are around 25 MB.
+const MAX_BODY_BYTES: usize = 32 * 1024 * 1024;
+
+/// How many batches are read into the memory at the same time if they are large. The others are sent again later.
+const MAX_LARGE_BATCHES: usize = 4;
+
+/// How many batches are parsed and stored at the same time. The others wait.
+const MAX_BATCHES: usize = 2;
 
 /// How many pages can read the database at the same time. The others wait.
 const MAX_READERS: usize = 4;
@@ -45,6 +52,8 @@ pub struct App {
     config: Arc<Config>,
     database: Arc<Mutex<Database>>,
     readers: Arc<Semaphore>,
+    large_batches: Arc<Semaphore>,
+    batches: Arc<Semaphore>,
     /// Held while an icon is fetched.
     icons: Arc<tokio::sync::Mutex<()>>,
     backups: Arc<Mutex<backups::Progress>>,
@@ -58,6 +67,8 @@ impl App {
             config: Arc::new(config),
             database: Arc::new(Mutex::new(database)),
             readers: Arc::new(Semaphore::new(MAX_READERS)),
+            large_batches: Arc::new(Semaphore::new(MAX_LARGE_BATCHES)),
+            batches: Arc::new(Semaphore::new(MAX_BATCHES)),
             icons: Arc::default(),
             backups: Arc::default(),
         })

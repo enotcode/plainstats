@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use askama::Template;
 use axum::{
     extract::{Query, Request, State},
@@ -6,6 +8,7 @@ use axum::{
     response::{Html, IntoResponse, Response},
 };
 use serde::Deserialize;
+use serde_json::value::RawValue;
 use time::{OffsetDateTime, macros::format_description};
 
 use crate::{
@@ -15,6 +18,10 @@ use crate::{
 };
 
 const ROW_LIMIT: u32 = 200;
+/// In characters. Longer values are cut.
+pub const MAX_VALUE_LENGTH: usize = 1000;
+/// Of all parameters of an event together. SDKs send around 50 short ones.
+const MAX_PARAMETERS_LENGTH: usize = 20_000;
 
 /// Shown for events without a name.
 pub const NO_NAME: &str = "(no name)";
@@ -114,6 +121,19 @@ impl Parameters {
     }
 }
 
+/// At most this many characters of a text.
+pub fn shorten(mut text: String, length: usize) -> String {
+    if let Some((end, _)) = text.char_indices().nth(length) {
+        text.truncate(end);
+        text.push('…');
+    }
+    text
+}
+
+fn with_id(event: StoredEvent) -> (i64, RowView) {
+    (event.id, event.into())
+}
+
 /// In UTC, from milliseconds since 1970.
 pub fn format_time(time: i64) -> String {
     let format = format_description!("[month repr:short] [day] [hour]:[minute]:[second]");
@@ -132,13 +152,27 @@ struct RowView {
     is_test: bool,
     value: String,
     parameters: Vec<(String, String)>,
+    /// How many parameters are left out.
+    hidden_count: usize,
 }
 
 impl From<StoredEvent> for RowView {
     fn from(event: StoredEvent) -> Self {
         let short = |text: &str| text.chars().take(8).collect::<String>();
-        let parameters: serde_json::Map<String, serde_json::Value> =
-            serde_json::from_str(&event.parameters).unwrap_or_default();
+        let all: BTreeMap<String, &RawValue> = serde_json::from_str(&event.parameters).unwrap_or_default();
+        let count = all.len();
+        let mut length = 0;
+        let parameters: Vec<_> = all
+            .into_iter()
+            .map(|(key, value)| {
+                let text = serde_json::from_str(value.get()).unwrap_or_else(|_| value.get().to_owned());
+                (key, shorten(text, MAX_VALUE_LENGTH))
+            })
+            .take_while(|(key, value)| {
+                length += key.len() + value.len();
+                length <= MAX_PARAMETERS_LENGTH
+            })
+            .collect();
         Self {
             time: format_time(event.received_at),
             name: event.name.unwrap_or_else(|| NO_NAME.into()),
@@ -147,13 +181,8 @@ impl From<StoredEvent> for RowView {
             session: event.session.as_deref().map(short).unwrap_or_default(),
             is_test: event.is_test,
             value: event.value.map(|value| value.to_string()).unwrap_or_default(),
-            parameters: parameters
-                .into_iter()
-                .map(|(key, value)| match value {
-                    serde_json::Value::String(text) => (key, text),
-                    other => (key, other.to_string()),
-                })
-                .collect(),
+            hidden_count: count - parameters.len(),
+            parameters,
         }
     }
 }
@@ -202,7 +231,7 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
     let filter = parameters.filter();
     let filter_mode = filter.is_test;
     let result = app
-        .read(move |database| Ok((database.apps()?, database.latest(&filter, 0, ROW_LIMIT)?)))
+        .read(move |database| Ok((database.apps()?, database.latest(&filter, 0, ROW_LIMIT, with_id)?)))
         .await;
     respond(result.map(|(apps, events)| LivePage {
         name_filter: parameters.name_filter(),
@@ -219,9 +248,9 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
             Some(false) => "production",
             None => "",
         },
-        after: events.first().map_or(0, |event| event.id),
+        after: events.first().map_or(0, |(id, _)| *id),
         is_new: false,
-        rows: events.into_iter().map(RowView::from).collect(),
+        rows: events.into_iter().map(|(_, row)| row).collect(),
     }))
 }
 
@@ -230,15 +259,15 @@ pub async fn rows(State(app): State<App>, Query(parameters): Query<Parameters>) 
     let filter = parameters.filter();
     let after = parameters.after;
     let result = app
-        .read(move |database| database.latest(&filter, after, ROW_LIMIT))
+        .read(move |database| database.latest(&filter, after, ROW_LIMIT, with_id))
         .await;
     respond(result.map(|events| RowsPart {
         name_filter: parameters.name_filter(),
         app: parameters.app,
         mode: parameters.mode,
-        after: events.first().map_or(after, |event| event.id),
+        after: events.first().map_or(after, |(id, _)| *id),
         is_new: true,
-        rows: events.into_iter().map(RowView::from).collect(),
+        rows: events.into_iter().map(|(_, row)| row).collect(),
     }))
 }
 

@@ -13,6 +13,13 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 - The app, the kind of events and the period stay as you chose them, also after you visit another page or close the browser.
 
+### Fixed
+
+- A single small request could take about 1 GB of memory, even without the keys of an app.
+- Events of the Kotlin SDK could be lost after a long time without a connection: requests may now be up to 32 MB instead of 10 MB. If your proxy has a lower limit, raise it.
+- Events with very long or very many parameters made Live and the breakdown unusable. Long values are now cut on the page, but stored completely.
+- The command that restores a backup deleted the latest events if it did not find the file. See the README.
+
 ## [0.1.2]
 
 ### Added

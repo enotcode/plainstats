@@ -68,9 +68,10 @@ To restore one, stop the server and put it in the place of the database, here wi
 ```sh
 docker compose stop plainstats
 docker run --rm -v plainstats_data:/data -v "$PWD":/backup alpine sh -c '
+  cp /backup/backup.db /data/restored.db &&
+  chown 1000:1000 /data/restored.db &&
   rm -f /data/plainstats.db-wal /data/plainstats.db-shm &&
-  cp /backup/backup.db /data/plainstats.db &&
-  chown 1000:1000 /data/plainstats.db'
+  mv /data/restored.db /data/plainstats.db'
 docker compose start plainstats
 ```
 
@@ -106,7 +107,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 - Test events are never mixed into the overview: switch the mode to see them.
 - User identifiers are hashed again with a random salt. The salt is in the database: if you lose the file, returning users look new.
 - Plainstats does not store IP addresses, but your proxy may log them.
-- Requests may be up to 10 MB. Larger ones are answered with status 413, for which SDKs may drop the events.
+- Requests may be up to 32 MB. If your proxy has a lower limit, raise it. Larger ones are answered with status 413, for which SDKs may drop the events.
 
 ## Development
 

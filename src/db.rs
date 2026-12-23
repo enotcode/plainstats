@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::HashSet,
     error::Error,
     fs,
     path::Path,
@@ -211,8 +211,6 @@ impl Database {
         let stored_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_millis() as i64);
-        // Two equal events in one batch are not a mistake: a game can send them in the same millisecond.
-        let mut repetitions: HashMap<&str, u32> = HashMap::new();
         let transaction = self.connection.transaction()?;
         {
             let mut insert = transaction.prepare_cached(
@@ -220,19 +218,13 @@ impl Database {
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (fingerprint) DO NOTHING",
             )?;
             for event in events {
-                let repetition = repetitions.entry(&event.source).or_default();
-                let fingerprint = Sha256::new()
-                    .chain_update(repetition.to_le_bytes())
-                    .chain_update(&event.source)
-                    .finalize();
-                *repetition += 1;
                 // Hashed again, so the database cannot be matched against identifiers from elsewhere.
                 let user = Sha256::new()
                     .chain_update(&event.user)
                     .chain_update(&self.salt)
                     .finalize();
                 insert.execute(params![
-                    &fingerprint[..],
+                    &event.fingerprint[..],
                     event.app_id,
                     hex::encode(user),
                     event.session,
@@ -241,7 +233,7 @@ impl Database {
                     stored_at,
                     event.is_test,
                     event.value,
-                    serde_json::Value::Object(event.parameters.clone()).to_string(),
+                    event.parameters,
                 ])?;
             }
         }
@@ -398,7 +390,14 @@ fn app_ids(range: &Range) -> String {
 
 impl Snapshot<'_> {
     /// Events stored after the one with the given ID, the newest first.
-    pub fn latest(&self, filter: &Filter, after: i64, limit: u32) -> rusqlite::Result<Vec<StoredEvent>> {
+    pub fn latest<T>(
+        &self,
+        filter: &Filter,
+        after: i64,
+        limit: u32,
+        // Applied to one event after the other: all of them could be too large for the memory.
+        view: impl Fn(StoredEvent) -> T,
+    ) -> rusqlite::Result<Vec<T>> {
         let by_name = match &filter.name {
             None => "?5 IS NULL",
             // Only a few events are new.
@@ -429,7 +428,7 @@ impl Snapshot<'_> {
                     filter.name.clone().flatten()
                 ],
                 |row: &Row| {
-                    Ok(StoredEvent {
+                    Ok(view(StoredEvent {
                         id: row.get(0)?,
                         app: row.get(1)?,
                         user: row.get(2)?,
@@ -439,7 +438,7 @@ impl Snapshot<'_> {
                         is_test: row.get(6)?,
                         value: row.get(7)?,
                         parameters: row.get(8)?,
-                    })
+                    }))
                 },
             )?
             .collect()
@@ -563,15 +562,18 @@ impl Snapshot<'_> {
     }
 
     /// The names of the parameters that the newest events with this name have.
-    pub fn parameters(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<Vec<String>> {
+    /// At most `limit` of them, and then the most frequent ones.
+    pub fn parameters(&self, range: &Range, name: Option<&str>, limit: usize) -> rusqlite::Result<Vec<String>> {
         self.transaction
             .prepare_cached(&format!(
-                "SELECT DISTINCT key FROM events, json_each(parameters) WHERE events.id IN (
-                    SELECT id FROM events WHERE {IN_RANGE} AND name IS ?5 ORDER BY received_at DESC LIMIT 1000
+                "SELECT key FROM (
+                    SELECT key FROM events, json_each(parameters) WHERE events.id IN (
+                        SELECT id FROM events WHERE {IN_RANGE} AND name IS ?5 ORDER BY received_at DESC LIMIT 1000
+                    ) GROUP BY key ORDER BY count(*) DESC, key LIMIT ?6
                  ) ORDER BY key COLLATE NOCASE"
             ))?
             .query_map(
-                params![app_ids(range), range.is_test, range.from, range.to, name],
+                params![app_ids(range), range.is_test, range.from, range.to, name, limit as i64],
                 |row| row.get(0),
             )?
             .collect()

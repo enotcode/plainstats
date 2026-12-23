@@ -1,9 +1,18 @@
 //! The TelemetryDeck ingest API v3 format: https://docs.telemetrydeck.com/ingest/v3/
 
-use serde_json::{Map, Value};
+use std::{collections::HashMap, fmt};
+
+use serde::{
+    Deserializer,
+    de::{Error, SeqAccess, Visitor},
+};
+use serde_json::{Map, Value, value::RawValue};
+use sha2::{Digest, Sha256};
 use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const MAX_EVENT_BYTES: usize = 1_000_000;
+/// Of events and parameters. Pages show many of them at once.
+const MAX_NAME_BYTES: usize = 1000;
 
 #[derive(Debug)]
 pub struct Event {
@@ -15,10 +24,10 @@ pub struct Event {
     pub received_at: i64,
     pub is_test: bool,
     pub value: Option<f64>,
-    /// All other fields.
-    pub parameters: Map<String, Value>,
-    /// The event as it was sent, with sorted keys. Used to recognize duplicates.
-    pub source: String,
+    /// All other fields, as a JSON object.
+    pub parameters: String,
+    /// The same for an event that is sent again.
+    pub fingerprint: [u8; 32],
 }
 
 /// Letters, digits, '.', '_' and '-'.
@@ -36,24 +45,58 @@ pub fn is_valid_namespace(text: &str) -> bool {
 
 /// Parses a batch. As in the original API, a single invalid event rejects all of them.
 pub fn parse_batch(body: &[u8]) -> Result<Vec<Event>, String> {
-    let events: Vec<Value> = serde_json::from_slice(body).map_err(|error| format!("expected a JSON array: {error}"))?;
-    events
-        .into_iter()
-        .enumerate()
-        .map(|(index, event)| parse(event).map_err(|error| format!("event {index}: {error}")))
-        .collect()
+    let mut invalid = None;
+    let mut json = serde_json::Deserializer::from_slice(body);
+    let events = json
+        .deserialize_seq(Batch { invalid: &mut invalid })
+        .and_then(|events| json.end().map(|()| events));
+    events.map_err(|error| invalid.unwrap_or_else(|| format!("expected a JSON array: {error}")))
 }
 
-fn parse(event: Value) -> Result<Event, String> {
-    let source = event.to_string();
-    if source.len() > MAX_EVENT_BYTES {
+/// Parses one event after the other. All at once, a small body could take a hundred times its size in memory.
+struct Batch<'a> {
+    invalid: &'a mut Option<String>,
+}
+
+impl<'de> Visitor<'de> for Batch<'_> {
+    type Value = Vec<Event>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter) -> fmt::Result {
+        formatter.write_str("an array of events")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Vec<Event>, A::Error> {
+        let mut events = Vec::new();
+        // Two equal events in one batch are not a mistake: a game can send them in the same millisecond.
+        let mut repetitions: HashMap<[u8; 32], u32> = HashMap::new();
+        while let Some(text) = sequence.next_element::<&RawValue>()? {
+            match parse(text.get(), &mut repetitions) {
+                Ok(event) => events.push(event),
+                Err(error) => {
+                    *self.invalid = Some(format!("event {}: {error}", events.len()));
+                    return Err(A::Error::custom("invalid event"));
+                }
+            }
+        }
+        Ok(events)
+    }
+}
+
+fn parse(text: &str, repetitions: &mut HashMap<[u8; 32], u32>) -> Result<Event, String> {
+    if text.len() > MAX_EVENT_BYTES {
         return Err(format!("larger than {MAX_EVENT_BYTES} bytes"));
     }
+    let event: Value = serde_json::from_str(text).map_err(|error| error.to_string())?;
+    // With sorted keys.
+    let source = event.to_string();
     let Value::Object(mut fields) = event else {
         return Err("not a JSON object".into());
     };
     if let Some(key) = fields.keys().find(|key| !is_valid_name(key)) {
         return Err(format!("invalid key {key:?}"));
+    }
+    if fields.keys().any(|key| key.len() > MAX_NAME_BYTES) {
+        return Err(format!("a key is longer than {MAX_NAME_BYTES} bytes"));
     }
 
     let app_id = required(&mut fields, "appID")?.to_uppercase();
@@ -64,7 +107,18 @@ fn parse(event: Value) -> Result<Event, String> {
     if name.as_deref().is_some_and(|name| !is_valid_name(name)) {
         return Err("invalid type".into());
     }
+    if name.as_ref().is_some_and(|name| name.len() > MAX_NAME_BYTES) {
+        return Err(format!("type is longer than {MAX_NAME_BYTES} bytes"));
+    }
+
+    let repetition = repetitions.entry(Sha256::digest(&source).into()).or_default();
+    let fingerprint = Sha256::new()
+        .chain_update(repetition.to_le_bytes())
+        .chain_update(&source)
+        .finalize();
+    *repetition += 1;
     Ok(Event {
+        fingerprint: fingerprint.into(),
         app_id,
         user,
         session: optional(&mut fields, "sessionID")?,
@@ -76,8 +130,7 @@ fn parse(event: Value) -> Result<Event, String> {
             _ => false,
         },
         value: fields.remove("floatValue").and_then(|value| value.as_f64()),
-        parameters: fields,
-        source,
+        parameters: Value::Object(fields).to_string(),
     })
 }
 

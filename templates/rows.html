@@ -9,6 +9,7 @@
         {% for (key, value) in row.parameters %}<dt class="text-muted">{{ key }}</dt><dd class="break-all">{{ value }}</dd>
         {% endfor %}
       </dl>
+      {% if row.hidden_count > 0 %}<p class="mb-3 text-muted">{{ row.hidden_count }} more parameters are not shown.</p>{% endif %}
     </details>
   </td>
   <td class="cell text-right tabular-nums">{{ row.value }}</td>
