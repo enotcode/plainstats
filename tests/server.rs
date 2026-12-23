@@ -171,6 +171,7 @@ async fn dashboard_needs_the_password() {
         "/assets/apps.js",
         "/assets/filters.js",
         "/assets/overview.js",
+        "/assets/theme.js",
         "/assets/favicon.svg",
     ] {
         for login in [None, Some("me:wrong"), Some("me:")] {

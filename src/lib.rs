@@ -81,6 +81,7 @@ pub fn router(app: App) -> Router {
         .route("/assets/apps.js", get(web::apps_js))
         .route("/assets/filters.js", get(web::filters_js))
         .route("/assets/overview.js", get(web::overview_js))
+        .route("/assets/theme.js", get(web::theme_js))
         .route("/assets/favicon.svg", get(web::favicon))
         .layer(middleware::from_fn_with_state(app.clone(), web::protect));
 

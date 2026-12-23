@@ -135,7 +135,7 @@
   });
   elements.forEach((element) => resized.observe(element));
 
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  document.addEventListener("themechange", () => {
     charts.forEach((chart) => chart.destroy());
     charts = elements.map(draw);
   });

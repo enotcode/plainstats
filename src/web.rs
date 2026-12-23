@@ -241,6 +241,13 @@ pub async fn filters_js() -> impl IntoResponse {
     )
 }
 
+pub async fn theme_js() -> impl IntoResponse {
+    (
+        [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
+        include_str!("../assets/theme.js"),
+    )
+}
+
 pub async fn overview_js() -> impl IntoResponse {
     (
         [(header::CONTENT_TYPE, "text/javascript; charset=utf-8")],
