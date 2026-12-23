@@ -10,7 +10,7 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, param
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
-use crate::event::Event;
+use crate::{event::Event, icons::StoreApp};
 
 /// Sent by SDKs when they run on a device for the first time.
 const NEW_INSTALL: &str = "TelemetryDeck.Acquisition.newInstallDetected";
@@ -32,6 +32,14 @@ const SCHEMA: &str = "
         namespace TEXT NOT NULL,
         name TEXT NOT NULL,
         store_url TEXT NOT NULL
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS icons (
+        app_id TEXT PRIMARY KEY,
+        -- The page it was fetched for.
+        store_url TEXT NOT NULL,
+        -- Empty if there was none.
+        image BLOB,
+        checked_at INTEGER NOT NULL
     ) STRICT;
     CREATE TABLE IF NOT EXISTS events (
         id INTEGER PRIMARY KEY,
@@ -75,6 +83,15 @@ pub struct AppDetails {
     pub store_url: String,
 }
 
+/// What is known about the icon of an app.
+pub struct Icon {
+    pub store_url: String,
+    pub image: Option<Vec<u8>>,
+    /// Milliseconds since 1970, or 0 if the store was not asked yet.
+    pub checked_at: i64,
+}
+
+#[derive(Clone)]
 pub struct RegisteredApp {
     pub id: String,
     pub namespace: String,
@@ -151,6 +168,18 @@ pub struct Breakdown {
     pub other_values: i64,
     pub other_count: i64,
     pub number: Option<NumberSummary>,
+}
+
+impl RegisteredApp {
+    /// Whether the app may have an icon in a store.
+    pub fn is_in_store(&self) -> bool {
+        StoreApp::from_url(&self.store_url).is_some()
+    }
+
+    /// Changes with the store page, so browsers do not show the icon of the old one.
+    pub fn icon_version(&self) -> String {
+        hex::encode(&Sha256::digest(&self.store_url)[..4])
+    }
 }
 
 impl Database {
@@ -259,12 +288,28 @@ impl Database {
         Ok(updated > 0)
     }
 
+    /// Without an image, an earlier one from the same page is kept.
+    pub fn save_icon(&mut self, id: &str, store_url: &str, image: Option<&[u8]>, now: i64) -> rusqlite::Result<()> {
+        // The app may have been deleted or changed in the meantime.
+        self.connection.execute(
+            "INSERT INTO icons (app_id, store_url, image, checked_at)
+             SELECT id, store_url, ?3, ?4 FROM apps WHERE id = ?1 AND store_url = ?2
+             ON CONFLICT (app_id) DO UPDATE SET
+                image = CASE WHEN store_url = excluded.store_url THEN ifnull(excluded.image, image) ELSE excluded.image END,
+                store_url = excluded.store_url,
+                checked_at = excluded.checked_at",
+            params![id, store_url, image, now],
+        )?;
+        Ok(())
+    }
+
     /// Deletes an app and its events. Returns false if there is no app with this ID and name.
     pub fn delete_app(&mut self, id: &str, name: &str) -> rusqlite::Result<bool> {
         let transaction = self.connection.transaction()?;
         let deleted = transaction.execute("DELETE FROM apps WHERE id = ?1 AND name = ?2", [id, name])?;
         if deleted > 0 {
             transaction.execute("DELETE FROM events WHERE app_id = ?1", [id])?;
+            transaction.execute("DELETE FROM icons WHERE app_id = ?1", [id])?;
         }
         transaction.commit()?;
         Ok(deleted > 0)
@@ -405,6 +450,24 @@ impl Snapshot<'_> {
                 })
             })?
             .collect()
+    }
+
+    /// `None` if there is no such app.
+    pub fn icon(&self, id: &str) -> rusqlite::Result<Option<Icon>> {
+        self.transaction
+            .prepare_cached(
+                "SELECT apps.store_url, image, ifnull(checked_at, 0)
+                 FROM apps LEFT JOIN icons ON app_id = id AND icons.store_url = apps.store_url
+                 WHERE id = ?1",
+            )?
+            .query_row([id], |row| {
+                Ok(Icon {
+                    store_url: row.get(0)?,
+                    image: row.get(1)?,
+                    checked_at: row.get(2)?,
+                })
+            })
+            .optional()
     }
 
     pub fn count_events(&self, app_id: &str) -> rusqlite::Result<i64> {

@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "empty.html" as empty %}
+{% import "icon.html" as icon %}
 {% block title %}{{ title }}{% endblock %}
 {% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
   <script src="{{ crate::assets::url("filters.js") }}" defer></script>

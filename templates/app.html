@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "icon.html" as icon %}
 {% block title %}{{ app.name }}{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app.id|urlencode }}">Overview</a>
           <a class="nav" href="/events?app={{ app.id|urlencode }}">Events</a>
@@ -13,8 +14,9 @@
 {% endmacro %}
 {% block content %}
     <a class="group inline-flex items-center gap-2.5 text-sm text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent" href="/apps"><span class="size-2 rotate-45 border-b-2 border-l-2 border-accent" aria-hidden="true"></span>All apps</a>
-    <div class="mt-3 flex max-w-3xl items-start justify-between gap-4">
-      <div class="flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
+    <div class="mt-3 flex max-w-3xl items-start gap-4">
+      {% call icon::of(app, "size-9 sm:size-10") %}{% endcall %}
+      <div class="mr-auto flex min-w-0 flex-wrap items-baseline gap-x-5 gap-y-1">
         <h1 class="text-2xl font-semibold tracking-tight wrap-anywhere sm:text-3xl">{{ app.name }}</h1>
         {% if !app.store_url.is_empty() %}<a class="link text-sm" href="{{ app.store_url }}" target="_blank" rel="noreferrer">Store page</a>{% endif %}
         {% if saved %}<span class="text-sm text-muted" role="status">Changes saved</span>{% endif %}

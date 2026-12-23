@@ -1,0 +1,2 @@
+{# Next to the name, so it needs no description. The size is given by the classes. #}
+{% macro of(app, classes) %}<img class="shrink-0 rounded-[22%] {{ classes }}" src="{% if app.is_in_store() %}/apps/{{ app.id|urlencode_strict }}/icon?v={{ app.icon_version() }}{% else %}{{ crate::assets::url("app-icon.svg") }}{% endif %}" alt="" width="48" height="48">{% endmacro %}

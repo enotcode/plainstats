@@ -27,8 +27,7 @@ struct Group {
 }
 
 struct AppView {
-    id: String,
-    name: String,
+    app: RegisteredApp,
     /// Empty if there are no events.
     last_event: String,
 }
@@ -93,8 +92,7 @@ async fn list_page(app: &App, adding: bool, rejected: Option<(AppDetails, String
                 .iter()
                 .filter(|app| app.namespace == *namespace)
                 .map(|app| AppView {
-                    id: app.id.clone(),
-                    name: app.name.clone(),
+                    app: app.clone(),
                     last_event: app.last_event.map(format_time).unwrap_or_default(),
                 })
                 .collect(),

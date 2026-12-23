@@ -7,6 +7,7 @@ pub mod db;
 pub mod event;
 pub mod event_page;
 pub mod events;
+pub mod icons;
 pub mod ingest;
 pub mod login;
 pub mod overview;
@@ -40,6 +41,8 @@ pub struct App {
     config: Arc<Config>,
     database: Arc<Mutex<Database>>,
     readers: Arc<Semaphore>,
+    /// Held while an icon is fetched.
+    icons: Arc<tokio::sync::Mutex<()>>,
 }
 
 impl App {
@@ -50,6 +53,7 @@ impl App {
             config: Arc::new(config),
             database: Arc::new(Mutex::new(database)),
             readers: Arc::new(Semaphore::new(MAX_READERS)),
+            icons: Arc::default(),
         })
     }
 
@@ -86,10 +90,15 @@ impl App {
 
 /// Runs a query on a thread where blocking is allowed.
 async fn blocking<T: Send + 'static>(run: impl FnOnce() -> rusqlite::Result<T> + Send + 'static) -> Result<T, String> {
+    blocking_result(|| run().map_err(|error| error.to_string())).await
+}
+
+async fn blocking_result<T: Send + 'static>(
+    run: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
     tokio::task::spawn_blocking(run)
         .await
         .map_err(|error| error.to_string())?
-        .map_err(|error| error.to_string())
 }
 
 pub fn router(app: App) -> Router {
@@ -113,6 +122,7 @@ pub fn router(app: App) -> Router {
         .route("/rows", get(web::rows))
         .route("/apps", get(apps::list).post(apps::create))
         .route("/apps/{id}", get(apps::show).post(apps::update))
+        .route("/apps/{id}/icon", get(icons::icon))
         .route("/apps/{id}/delete", post(apps::delete))
         .layer(middleware::from_fn_with_state(app.clone(), login::protect))
         .route("/login", get(login::show).post(login::log_in))

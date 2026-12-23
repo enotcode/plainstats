@@ -802,6 +802,50 @@ async fn other_websites_cannot_change_apps() {
     assert!(open(&server, "/apps").await.contains("First game"));
 }
 
+#[tokio::test]
+async fn icons_of_apps() {
+    let path = new_database();
+    let page = "https://apps.apple.com/us/app/frog/id1";
+    let image = b"\x89PNG image";
+    let details = |store_url: &str| AppDetails {
+        namespace: "com.example".into(),
+        name: "Frog".into(),
+        store_url: store_url.into(),
+    };
+    let now = plainstats::web::now();
+    let mut database = Database::open(&path).unwrap();
+    for (id, store_url) in [("FROG", page), ("OTHER", "https://store.example/id1"), ("NONE", page)] {
+        database.add_app(id, &details(store_url)).unwrap();
+    }
+    database.save_icon("FROG", page, Some(image), now).unwrap();
+    // The store could not be reached later.
+    database.save_icon("FROG", page, None, now).unwrap();
+    database.save_icon("NONE", page, None, now).unwrap();
+    let server = router(App::new(config(&path, "secret")).unwrap());
+
+    let cookie = cookie(&server).await;
+    let get = async |path: &str| {
+        let request = Request::get(path)
+            .header(header::COOKIE, &cookie)
+            .body(Body::empty())
+            .unwrap();
+        let response = server.clone().oneshot(request).await.unwrap();
+        response.headers()[header::CONTENT_TYPE].to_str().unwrap().to_owned()
+    };
+    assert_eq!(get("/apps/FROG/icon").await, "image/png");
+    for id in ["OTHER", "NONE", "UNKNOWN"] {
+        assert_eq!(get(&format!("/apps/{id}/icon")).await, "image/svg+xml", "{id}");
+    }
+    let list = open(&server, "/apps").await;
+    assert_eq!(list.matches("src=\"/apps/FROG/icon?v=").count(), 1);
+    assert_eq!(list.matches("src=\"/assets/app-icon.svg?v=").count(), 1);
+
+    // Another page has another icon.
+    database.update_app("FROG", &details("https://store.example/")).unwrap();
+    assert_eq!(get("/apps/FROG/icon").await, "image/svg+xml");
+    assert!(!open(&server, "/apps/FROG").await.contains("/apps/FROG/icon"));
+}
+
 #[test]
 fn backup_has_everything_that_is_stored() {
     let path = new_database();

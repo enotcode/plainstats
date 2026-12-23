@@ -95,6 +95,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 
 - Events are only accepted from apps you have added. They are recognized by their app ID. Others are answered with status 404, for which SDKs may drop the events.
 - The namespace of an app groups it with others in the dashboard. You can change it at any time: events from released versions with the old one are still accepted.
+- If the store page of an app is in the App Store or Google Play, the server gets the icon from there. It does not connect to other servers.
 - A login lasts 30 days. Changing the user name or password ends all of them.
 - Deleting an app deletes its events too.
 - A batch that is sent twice is stored once.

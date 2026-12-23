@@ -1,5 +1,6 @@
 {% extends "base.html" %}
 {% import "empty.html" as empty %}
+{% import "icon.html" as icon %}
 {% block title %}My apps{% endblock %}
 {% block nav %}<a class="nav" href="/">Overview</a>
           <a class="nav" href="/events">Events</a>
@@ -19,11 +20,11 @@
     <section class="mt-10">
       <h2 class="text-sm text-muted wrap-anywhere">{{ group.namespace }}</h2>
       <ul class="mt-2 border-b border-line">
-        {% for app in group.apps %}
+        {% for item in group.apps %}
         <li class="grid gap-x-8 gap-y-1 border-t border-line py-4 md:grid-cols-[minmax(0,1fr)_auto_13rem] md:items-center">
-          <a class="text-lg font-semibold underline-offset-4 wrap-anywhere hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent" href="/apps/{{ app.id|urlencode_strict }}">{{ app.name }}</a>
-          <span class="flex items-center gap-3"><code class="font-mono text-xs wrap-anywhere">{{ app.id }}</code><button type="button" class="copy" data-copy="{{ app.id }}" aria-label="Copy the app ID of {{ app.name }}" hidden>Copy</button></span>
-          <span class="text-sm whitespace-nowrap text-muted tabular-nums md:text-right">{% if app.last_event.is_empty() %}No events yet{% else %}Last event {{ app.last_event }}{% endif %}</span>
+          <span class="flex min-w-0 items-center gap-3">{% call icon::of(item.app, "size-10") %}{% endcall %}<a class="text-lg font-semibold underline-offset-4 wrap-anywhere hover:text-accent hover:underline focus-visible:outline-2 focus-visible:outline-accent" href="/apps/{{ item.app.id|urlencode_strict }}">{{ item.app.name }}</a></span>
+          <span class="flex items-center gap-3"><code class="font-mono text-xs wrap-anywhere">{{ item.app.id }}</code><button type="button" class="copy" data-copy="{{ item.app.id }}" aria-label="Copy the app ID of {{ item.app.name }}" hidden>Copy</button></span>
+          <span class="text-sm whitespace-nowrap text-muted tabular-nums md:text-right">{% if item.last_event.is_empty() %}No events yet{% else %}Last event {{ item.last_event }}{% endif %}</span>
         </li>
         {% endfor %}
       </ul>
