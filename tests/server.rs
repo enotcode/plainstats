@@ -780,6 +780,32 @@ async fn other_websites_cannot_change_apps() {
 }
 
 #[test]
+fn backup_has_everything_that_is_stored() {
+    let path = new_database();
+    let copy = new_database();
+    let batch = |name| plainstats::event::parse_batch(json!([event(name)]).to_string().as_bytes()).unwrap();
+    let stored = |path: &str| db::read(path, |database| database.count_events("ABC")).unwrap();
+    // Still open, as if the server is running.
+    let mut database = Database::open(&path).unwrap();
+    database.insert(&batch("A")).unwrap();
+    db::back_up(&path, &copy).unwrap();
+    database.insert(&batch("B")).unwrap();
+    assert_eq!((stored(&path), stored(&copy)), (2, 1));
+    db::back_up(&path, &copy).unwrap();
+    assert_eq!(stored(&copy), 2, "an earlier copy is replaced");
+
+    for _ in 0..2 {
+        db::back_up(&path, &format!("{path}.bak")).unwrap();
+    }
+
+    assert!(db::back_up(&path, &path).is_err());
+    assert!(db::back_up(&path, &format!("{path}-wal")).is_err());
+    assert!(db::back_up(&path, "/does/not/exist.db").is_err());
+    assert!(db::back_up("missing.db", &copy).is_err());
+    assert_eq!((stored(&path), stored(&copy)), (2, 2), "nothing is lost by a mistake");
+}
+
+#[test]
 fn older_databases_keep_their_apps() {
     let path = new_database();
     let batch = plainstats::event::parse_batch(json!([event("A")]).to_string().as_bytes()).unwrap();

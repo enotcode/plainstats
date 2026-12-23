@@ -1,4 +1,6 @@
-use plainstats::{App, Config, router};
+use std::env;
+
+use plainstats::{App, Config, config, db, router, volume};
 
 #[tokio::main]
 async fn main() {
@@ -9,7 +11,24 @@ async fn main() {
 }
 
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    let arguments: Vec<_> = env::args().skip(1).collect();
+    let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
+    match arguments[..] {
+        [] => serve().await,
+        ["backup", target] => {
+            db::back_up(&Config::load()?.database, target)?;
+            println!("Saved a copy of the database as {target}");
+            Ok(())
+        }
+        _ => Err("use it without arguments to start the server, or: plainstats backup <file>".into()),
+    }
+}
+
+async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let config = Config::load()?;
+    if config::requires_volume() {
+        volume::check(&config.database)?;
+    }
     let address = config.address.clone();
     let app = App::new(config)?;
     let listener = tokio::net::TcpListener::bind(address).await?;

@@ -1,5 +1,8 @@
 use std::{
     collections::{HashMap, HashSet},
+    error::Error,
+    fs,
+    path::Path,
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -287,6 +290,41 @@ pub fn read<T>(path: &str, run: impl FnOnce(&Snapshot) -> rusqlite::Result<T>) -
     let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let transaction = connection.transaction()?;
     run(&Snapshot { transaction })
+}
+
+/// Saves a copy, while the server can keep writing. An earlier copy at the target is replaced once the new one is complete.
+pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
+    let source = fs::canonicalize(path).map_err(|error| format!("{path}: {error}"))?;
+    let place = Path::new(target);
+    let directory = place.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let directory =
+        fs::canonicalize(directory.unwrap_or(Path::new("."))).map_err(|error| format!("{target}: {error}"))?;
+    let place = directory.join(place.file_name().ok_or("the target has to be a file")?);
+    // The files next to a database belong to it too.
+    for suffix in ["", "-wal", "-shm"] {
+        let mut file = source.clone().into_os_string();
+        file.push(suffix);
+        if place == Path::new(&file) || fs::canonicalize(&place).is_ok_and(|place| place == Path::new(&file)) {
+            return Err("the copy would replace the database itself".into());
+        }
+    }
+    let unfinished = format!("{target}.unfinished");
+    // Left behind if an earlier backup was interrupted.
+    if fs::exists(&unfinished)? {
+        fs::remove_file(&unfinished)?;
+    }
+    let result = copy(path, &unfinished).and_then(|()| Ok(fs::rename(&unfinished, target)?));
+    if result.is_err() {
+        let _ = fs::remove_file(&unfinished);
+    }
+    result
+}
+
+fn copy(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    connection.execute("VACUUM INTO ?1", [target])?;
+    fs::File::open(target)?.sync_all()?;
+    Ok(())
 }
 
 /// With the parameters app IDs, test mode, from and to.

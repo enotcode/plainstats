@@ -10,6 +10,7 @@ pub mod ingest;
 pub mod login;
 pub mod overview;
 pub mod selection;
+pub mod volume;
 pub mod web;
 
 use std::sync::{Arc, Mutex};

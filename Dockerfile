@@ -16,7 +16,9 @@ COPY LICENSE assets/uplot.LICENSE /licenses/
 COPY --from=build --chown=1000:1000 /data /data
 # There is no /tmp for the temporary files that SQLite needs for large queries.
 ENV PLAINSTATS_ADDRESS=0.0.0.0:8080 PLAINSTATS_DATABASE=/data/plainstats.db SQLITE_TMPDIR=/data
+# Refuse to start without a volume. "VOLUME /data" would hide that it is missing: Docker would then
+# create one for this container only, and the next deployment would start with an empty database.
+ENV PLAINSTATS_REQUIRE_VOLUME=true
 USER 1000:1000
-VOLUME /data
 EXPOSE 8080
 ENTRYPOINT ["/plainstats"]

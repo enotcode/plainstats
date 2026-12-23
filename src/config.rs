@@ -7,6 +7,11 @@ pub struct Config {
     pub password: String,
 }
 
+/// Set in the Docker image.
+pub fn requires_volume() -> bool {
+    env::var("PLAINSTATS_REQUIRE_VOLUME").is_ok_and(|value| value == "true")
+}
+
 impl Config {
     /// Reads environment variables, and the file .env for those that are not set.
     pub fn load() -> Result<Self, String> {

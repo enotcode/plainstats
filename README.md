@@ -25,9 +25,11 @@ By default, the container opens no ports on the server, so it cannot be in confl
 
 If your server has a panel that builds apps from a Git repository and takes care of domains, create an app from this repository, built with its `Dockerfile`. Then set:
 
-- **Environment:** `PLAINSTATS_USER` and `PLAINSTATS_PASSWORD`
-- **Volume:** mounted at `/data`. Without it, all data is lost with the next deployment.
-- **Domain:** yours, with the container port `8080`
+1. **Volume:** mounted at `/data`. The database is stored there. Without a volume, Plainstats does not start, because the next deployment would delete all data.
+2. **Environment:** `PLAINSTATS_USER` and `PLAINSTATS_PASSWORD`
+3. **Domain:** yours, with the container port `8080`
+
+Before you connect your apps, add one under **My apps** and deploy again. If it is still there, updates keep your data.
 
 ### With Docker Compose
 
@@ -46,11 +48,27 @@ Who takes care of the domain and HTTPS?
 | A proxy outside of Docker, such as nginx | `COMPOSE_FILE` with `compose.port.yaml`, and `PLAINSTATS_PORT` |
 | Nothing on the ports 80 and 443 | `COMPOSE_FILE` with `compose.https.yaml`, and `PLAINSTATS_DOMAIN`. This adds [Caddy](https://caddyserver.com), which gets a certificate by itself |
 
-Update with `git pull` and the same command. The database is in the volume `plainstats_data`. To back it up, stop the server for a moment. SDKs keep their events and send them again:
+Update with `git pull` and the same command. The database is in the volume `plainstats_data`.
+
+### Backups
+
+Make one before every update. The server can keep running:
+
+```sh
+docker compose exec plainstats /plainstats backup /data/backup.db
+docker compose cp plainstats:/data/backup.db .
+```
+
+Without Compose, use `docker exec` and `docker cp` with the name of the container. The copy in the volume is replaced by the next one. Keep the other one on a different computer.
+
+To restore it, stop the server and put the copy in the place of the database:
 
 ```sh
 docker compose stop plainstats
-docker compose cp plainstats:/data ./backup
+docker run --rm -v plainstats_data:/data -v "$PWD":/backup alpine sh -c '
+  rm -f /data/plainstats.db-wal /data/plainstats.db-shm &&
+  cp /backup/backup.db /data/plainstats.db &&
+  chown 1000:1000 /data/plainstats.db'
 docker compose start plainstats
 ```
 
