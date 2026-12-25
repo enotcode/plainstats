@@ -140,13 +140,20 @@ pub fn rows<const COLUMNS: usize>(
             let counts = daily.get(&day).copied().unwrap_or([0; COLUMNS]);
             Some(DayView {
                 date: date.format(format_description!("[year]-[month]-[day]")).ok()?,
-                label: date
-                    .format(format_description!("[month repr:short] [day padding:none], [year]"))
-                    .ok()?,
+                label: day_label(day),
                 counts: counts.map(grouped),
             })
         })
         .collect()
+}
+
+/// Such as "Dec 23, 2026", from days since 1970.
+pub fn day_label(day: i64) -> String {
+    let format = format_description!("[month repr:short] [day padding:none], [year]");
+    OffsetDateTime::from_unix_timestamp(day * DAY / 1000)
+        .ok()
+        .and_then(|date| date.format(format).ok())
+        .unwrap_or_default()
 }
 
 /// 1234567 as "1,234,567".

@@ -7,6 +7,7 @@
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}">Events</a>
+          <a class="nav" href="/retention?app={{ app|urlencode }}">Retention</a>
           <a class="nav" href="/live" aria-current="page">Live</a>
           <a class="nav" href="/apps">My apps</a>
           <a class="nav" href="/backups">Backups</a>{% endblock %}

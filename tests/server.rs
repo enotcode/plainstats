@@ -651,6 +651,10 @@ async fn filters_are_remembered() {
         "no endless redirect"
     );
     assert_eq!(leads("/apps", &cookies).await, "");
+    assert_eq!(
+        leads("/retention", &cookies).await,
+        "/retention?app=ABC&mode=test&days=7"
+    );
 
     let cookies = choose(&server, "/live?app=&mode=production", &cookies).await;
     assert_eq!(leads("/live", &cookies).await, "/live?app=&mode=production");
@@ -700,6 +704,83 @@ fn listed(html: &str) -> Vec<Vec<&str>> {
             [row.split_once('"').unwrap().0].into_iter().chain(cells).collect()
         })
         .collect()
+}
+
+/// The event of a new user, sent some time ago.
+fn installed(user: &str, ago: Duration) -> Value {
+    let mut event = played(user, "S1", ago);
+    event["type"] = json!("TelemetryDeck.Acquisition.newInstallDetected");
+    event
+}
+
+/// The shares at the top of the retention page with their counts, or only "–" if there is nobody to count.
+fn retention(html: &str) -> Vec<String> {
+    html.split(" data-total>")
+        .skip(1)
+        .map(|part| {
+            let dd = totals(part);
+            let counts = dd[1].trim_end_matches(" new users");
+            if dd[0] == "–" {
+                dd[0].clone()
+            } else {
+                format!("{} {counts}", dd[0])
+            }
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn retention_counts_who_came_back_on_the_day() {
+    let server = server();
+    let days = Duration::days;
+    let mut other_app = played("f", "S2", days(10));
+    other_app["appID"] = json!("other");
+    let batch = json!([
+        installed("a", days(2)),
+        played("a", "S2", days(1)),
+        played("a", "S3", days(1)),
+        // Only two days later.
+        installed("b", days(2)),
+        played("b", "S2", Duration::ZERO),
+        // The next day is not over yet.
+        installed("c", days(1)),
+        played("c", "S2", Duration::ZERO),
+        installed("d", days(10)),
+        played("d", "S2", days(3)),
+        // Installed before the period, but came back in it.
+        installed("e", days(40)),
+        played("e", "S2", days(10)),
+        // Came back, but to another app.
+        installed("f", days(40)),
+        other_app,
+        // Not known to be new.
+        played("g", "S1", days(2)),
+        played("g", "S2", days(1)),
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+
+    let page = open(&server, "/retention").await;
+    assert_eq!(retention(&page), ["33.3% 1 of 3", "100.0% 1 of 1", "50.0% 1 of 2"]);
+    assert!(
+        page.matches(" data-week>").count() >= 3,
+        "weeks before the period are listed too"
+    );
+    let week = open(&server, "/retention?days=7").await;
+    assert_eq!(retention(&week), ["50.0% 1 of 2", "100.0% 1 of 1", "–"]);
+
+    let page = open(&server, "/retention?app=OTHER").await;
+    assert!(page.contains("No new installs to follow"));
+    let page = open(&server, "/retention?mode=test").await;
+    assert!(page.contains("No test events in the last 30 days"));
+    assert!(page.contains("\"?app=&amp;days=30&amp;mode=production\""));
+}
+
+#[tokio::test]
+async fn retention_without_events() {
+    assert!(open(&server(), "/retention").await.contains("No events yet"));
+    let path = new_database();
+    let empty = router(App::new(config(&path, "secret")).unwrap());
+    assert!(open(&empty, "/retention").await.contains("No apps yet"));
 }
 
 #[tokio::test]

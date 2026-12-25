@@ -6,6 +6,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Added
 
+- **Retention:** a new page shows how many new users came back the next day, after 7 days and after 30 days, in total and for each week of installs.
 - **Backups** shows how much space the database takes, and how much of it is empty, for example after an app was deleted.
 
 ## [0.2.2]

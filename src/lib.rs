@@ -17,6 +17,7 @@ pub mod limit;
 pub mod login;
 pub mod overview;
 pub mod remember;
+pub mod retention;
 pub mod selection;
 pub mod volume;
 pub mod web;
@@ -179,6 +180,7 @@ pub fn router(app: App) -> Router {
         .route("/", get(overview::page))
         .route("/events", get(events::page))
         .route("/event", get(event_page::page))
+        .route("/retention", get(retention::page))
         .route("/live", get(web::live))
         // Not for addresses that do not exist.
         .route_layer(middleware::from_fn_with_state(app.clone(), remember::filters));

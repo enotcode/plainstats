@@ -184,6 +184,14 @@ pub struct Counts {
 /// By day in UTC, as days since 1970.
 type Daily<T> = Vec<(i64, T)>;
 
+/// Those who used an app for the first time on the same day.
+#[derive(Clone, Copy)]
+pub struct Cohort<const COUNT: usize> {
+    pub users: i64,
+    /// How many of them used the app again, for each of the requested numbers of days later.
+    pub returned: [i64; COUNT],
+}
+
 /// How often events with the same name were sent.
 pub struct EventCounts {
     pub name: Option<String>,
@@ -844,6 +852,68 @@ impl Snapshot<'_> {
         }
         let days = days.into_iter().map(|(day, tally)| (day, tally.counts())).collect();
         Ok((all.counts(), days))
+    }
+
+    /// Who installed an app on each day of the range, and how many of them used it exactly so many days later.
+    /// Someone who installs two apps counts for each of them, and has to come back to the same one.
+    /// Days without new installs are left out.
+    pub fn retention<const COUNT: usize>(
+        &self,
+        range: &Range,
+        days_later: [i64; COUNT],
+    ) -> rusqlite::Result<Daily<Cohort<COUNT>>> {
+        let numbers = Numbers::default();
+        let user_of_app = |row: &Row| -> rusqlite::Result<u64> {
+            let [app, user] = [numbers.of(row.get_ref(1)?), numbers.of(row.get_ref(2)?)];
+            Ok(numbers.0.hash_one((app, user)))
+        };
+
+        // The day of the first install, and on which of the days they came back.
+        let mut users: HashMap<u64, (i64, [bool; COUNT])> = HashMap::new();
+        let mut query = self.transaction.prepare_cached(&format!(
+            "SELECT received_at / {DAY}, app_id, user FROM events WHERE {IN_RANGE} AND name = ?5"
+        ))?;
+        let mut rows = query.query(params![
+            app_ids(range),
+            range.is_test,
+            range.from,
+            range.to,
+            NEW_INSTALL
+        ])?;
+        while let Some(row) = rows.next()? {
+            let day = row.get(0)?;
+            let (first_day, _) = users.entry(user_of_app(row)?).or_insert((day, [false; COUNT]));
+            *first_day = day.min(*first_day);
+        }
+        if users.is_empty() {
+            return Ok(Vec::new());
+        }
+
+        let mut query = self.transaction.prepare_cached(&format!(
+            "SELECT received_at / {DAY}, app_id, user FROM events WHERE {IN_RANGE}"
+        ))?;
+        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
+        while let Some(row) = rows.next()? {
+            if let Some((first_day, returned)) = users.get_mut(&user_of_app(row)?) {
+                let later = row.get::<_, i64>(0)? - *first_day;
+                if let Some(index) = days_later.iter().position(|days| *days == later) {
+                    returned[index] = true;
+                }
+            }
+        }
+
+        let mut cohorts: BTreeMap<i64, Cohort<COUNT>> = BTreeMap::new();
+        for (day, returned) in users.into_values() {
+            let cohort = cohorts.entry(day).or_insert(Cohort {
+                users: 0,
+                returned: [0; COUNT],
+            });
+            cohort.users += 1;
+            for (count, returned) in cohort.returned.iter_mut().zip(returned) {
+                *count += i64::from(returned);
+            }
+        }
+        Ok(cohorts.into_iter().collect())
     }
 
     /// Whether there is anything to count.
