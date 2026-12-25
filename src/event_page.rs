@@ -102,13 +102,13 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
             let name = name.as_deref();
             let apps = database.apps()?;
             let range = selected.range(&apps);
-            let total = database.event_total(&range, name)?;
+            let (total, daily) = database.event_counts(&range, name)?;
             Ok((
                 apps,
                 total,
-                database.event_total(&selected.previous(&range), name)?,
-                database.event_daily(&range, name)?,
-                total[0] == 0 && database.event_total(&selected.other_mode(&range), name)?[0] > 0,
+                database.event_counts(&selected.previous(&range), name)?.0,
+                daily,
+                total[0] == 0 && database.event_counts(&selected.other_mode(&range), name)?.0[0] > 0,
             ))
         })
         .await;
@@ -187,7 +187,7 @@ pub async fn breakdown(
     let name = view.stored_name().map(str::to_owned);
     let by_value = view.by_value();
     let result = app
-        .read(move |database| {
+        .read_slowly(move |database| {
             let name = name.as_deref();
             let range = selected.range(&database.apps()?);
             let parameters = database.parameters(&range, name, PARAMETER_LIMIT)?;

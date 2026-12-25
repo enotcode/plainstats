@@ -21,7 +21,7 @@ use tokio::io::AsyncWriteExt;
 use tower_http::services::ServeFile;
 
 use crate::{
-    App, blocking_result,
+    App, apps, blocking_result,
     db::{self, Contents, DAY, Database},
     overview::grouped,
     web::{self, now, respond},
@@ -559,6 +559,8 @@ async fn run_restore(app: App, backup: Backup) {
         // New events wait only for this part.
         let saved = app.write(move |database| Ok(restore.finish(database))).await??;
         let time = format_time(backup.time);
+        // The backup may be from a time when those of a deleted app were not all deleted yet.
+        tokio::spawn(apps::delete_events(app.clone()));
         Ok(format!("The backup of {time} UTC was restored. {}", saved_text(&saved)))
     };
     let result = result.await.map_err(|error: String| {

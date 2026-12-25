@@ -73,12 +73,12 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
         .read(move |database| {
             let apps = database.apps()?;
             let range = selected.range(&apps);
-            let totals = database.totals(&range)?;
+            let (totals, daily) = database.counts(&range)?;
             Ok((
                 apps,
                 totals,
-                database.totals(&selected.previous(&range))?,
-                database.daily(&range)?,
+                database.counts(&selected.previous(&range))?.0,
+                daily,
                 totals.users == 0 && database.has_events(&selected.other_mode(&range))?,
             ))
         })

@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use plainstats::{App, Config, backups, config, db, health, router, volume};
+use plainstats::{App, Config, apps, backups, config, db, health, router, volume};
 
 /// How long devices and browsers may take to finish their requests when the server stops. Docker waits for 10 seconds.
 const FINISH_REQUESTS: Duration = Duration::from_secs(5);
@@ -82,6 +82,8 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     println!("Dashboard: http://{}/", listener.local_addr()?);
 
     tokio::spawn(backups::keep_schedule(app.clone()));
+    // If the server was stopped before all of them were deleted.
+    tokio::spawn(apps::delete_events(app.clone()));
     let (stop, is_stopping) = tokio::sync::oneshot::channel();
     let server = axum::serve(
         listener,

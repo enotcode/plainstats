@@ -1,5 +1,7 @@
 //! The apps, and the keys that SDKs need.
 
+use std::time::{Duration, Instant};
+
 use askama::Template;
 use axum::{
     Form,
@@ -8,11 +10,12 @@ use axum::{
     response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
+use tokio::time::{sleep, timeout};
 
 use crate::{
     App,
     app_form::{Messages, checked},
-    db::{AppDetails, RegisteredApp},
+    db::{AppDetails, Database, RegisteredApp},
     overview::grouped,
     web::{self, format_time, is_https, respond},
 };
@@ -217,7 +220,11 @@ pub async fn delete(
         .write(move |database| database.delete_app(&old, form.name.trim()))
         .await
     {
-        Ok(true) => Redirect::to("/apps").into_response(),
+        Ok(true) => {
+            // The events of a small app are gone when the page is shown. The others are not shown anymore.
+            let _ = timeout(Duration::from_millis(500), tokio::spawn(delete_events(app))).await;
+            Redirect::to("/apps").into_response()
+        }
         Ok(false) => {
             let changes = Changes {
                 deleting: true,
@@ -235,6 +242,21 @@ fn namespaces(apps: &[RegisteredApp]) -> Vec<String> {
     namespaces.sort();
     namespaces.dedup();
     namespaces
+}
+
+/// Deletes what is left of the events of deleted apps. This can take minutes, so others can write in between.
+pub async fn delete_events(app: App) {
+    loop {
+        let started = Instant::now();
+        match app.write(Database::delete_some_events).await {
+            Ok(true) => sleep(started.elapsed()).await,
+            Ok(false) => return,
+            Err(error) => {
+                eprintln!("Deleting the events of a deleted app failed, the next start tries again: {error}");
+                return;
+            }
+        }
+    }
 }
 
 /// A random UUID. In uppercase, as SDKs may send the ID in any case and it is stored like this.

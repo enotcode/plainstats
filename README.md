@@ -164,7 +164,8 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 - The namespace of an app groups it with others in the dashboard. You can change it at any time: events from released versions with the old one are still accepted.
 - If the store page of an app is in the App Store or Google Play, the server gets the icon from there. It does not connect to other servers.
 - A login lasts 30 days. Changing the user name or password ends all of them.
-- Deleting an app deletes its events too.
+- Deleting an app deletes its events too. With millions of them, this takes some minutes in the background.
+- A million events take around 2 GB, depending on their parameters. With 5 million, the overview of a year takes a few seconds. Only the breakdown of a frequent event over a long period can take a minute or more: it reads all of these events from the disk.
 - A batch that is sent twice is stored once.
 - Days are in UTC, by the clock of the device.
 - New installs are counted from the event `TelemetryDeck.Acquisition.newInstallDetected`. If you add an SDK to an app that is already released, existing users look new once.

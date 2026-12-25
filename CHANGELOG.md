@@ -2,6 +2,18 @@
 
 What is new for those who use Plainstats, the newest version first. The format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [Unreleased]
+
+### Changed
+
+- The overview, its top 5 lists and the events are several times faster if there are many events. The first start after the update takes longer with a large database, around 30 seconds for 5 million events, and the database gets around 10% larger.
+- Breakdowns that take long do not keep other pages waiting anymore.
+- The server starts faster with a large database.
+
+### Fixed
+
+- Deleting an app with many events stopped the whole server for as long as it took, sometimes minutes: no page could be opened and no events were stored. They are now deleted in the background.
+
 ## [0.2.1]
 
 ### Added

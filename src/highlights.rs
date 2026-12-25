@@ -45,7 +45,7 @@ struct HighlightsPart {
     blocks: Vec<Block>,
 }
 
-/// Reads the parameters of every event, so it can take seconds. The overview does not wait for it.
+/// Counts every event three times, so it can take seconds. The overview does not wait for it.
 pub async fn show(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
     let selection = Selection::new(parameters);
     let selected = selection.clone();
@@ -53,7 +53,7 @@ pub async fn show(State(app): State<App>, Query(parameters): Query<Parameters>) 
         .read_slowly(move |database| {
             let range = selected.range(&database.apps()?);
             Ok((
-                database.totals(&range)?.users,
+                database.counts(&range)?.0.users,
                 database.top_values(&range, ROW_LIMIT)?,
                 database.events(&range)?,
             ))

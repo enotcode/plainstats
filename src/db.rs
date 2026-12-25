@@ -1,7 +1,8 @@
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     error::Error,
     fs,
+    hash::{BuildHasher, RandomState},
     path::Path,
     thread,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -11,6 +12,7 @@ use rusqlite::{
     Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior,
     backup::{Backup, StepResult},
     params,
+    types::ValueRef,
 };
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
@@ -27,6 +29,20 @@ const MAX_KEPT_WAL_BYTES: i64 = 64 * 1024 * 1024;
 
 /// How long to wait for another process that is writing before a restore gives up.
 const RESTORE_PATIENCE: Duration = Duration::from_secs(10);
+
+/// How many events of a deleted app are deleted at once. Everything that is stored waits for them.
+const DELETED_AT_ONCE: i64 = 1000;
+
+/// A parameter of an event in SQL. The index only helps queries that have exactly the same text.
+macro_rules! parameter {
+    ($name:literal) => {
+        concat!("CAST(json_extract(parameters, '$.\"", $name, "\"') AS TEXT)")
+    };
+}
+const VERSION: &str = parameter!("TelemetryDeck.AppInfo.version");
+const PLATFORM: &str = parameter!("TelemetryDeck.Device.platform");
+const SYSTEM: &str = parameter!("TelemetryDeck.Device.systemMajorVersion");
+const MODEL: &str = parameter!("TelemetryDeck.Device.modelName");
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS settings (
@@ -66,18 +82,19 @@ const SCHEMA: &str = "
     ) STRICT;
     CREATE TABLE IF NOT EXISTS event_sequence (id INTEGER NOT NULL) STRICT;
     INSERT INTO event_sequence (id)
-        SELECT ifnull(max(id), 0) FROM events HAVING NOT EXISTS (SELECT 1 FROM event_sequence);
+        SELECT ifnull((SELECT max(id) FROM events), 0) WHERE NOT EXISTS (SELECT 1 FROM event_sequence);
     CREATE TRIGGER IF NOT EXISTS event_sequence_after_insert AFTER INSERT ON events BEGIN
         UPDATE event_sequence SET id = max(id, NEW.id);
     END;
-    -- Has every column the overview counts, so SQLite does not read the much larger table.
-    CREATE INDEX IF NOT EXISTS events_for_counts ON events (app_id, is_test, received_at, name, user, session);
     -- SQLite appends the ID, so the latest events of an app are next to each other.
     CREATE INDEX IF NOT EXISTS events_for_live ON events (app_id, is_test);
     DROP INDEX IF EXISTS events_by_app;
+    -- Deleted apps that still have events: with many of them, that takes a while.
+    CREATE TABLE IF NOT EXISTS deleted_apps (id TEXT PRIMARY KEY) STRICT;
     -- Older versions accepted events without knowing their apps.
     INSERT INTO apps (id, namespace, name, store_url)
-        SELECT DISTINCT app_id, 'default', app_id, '' FROM events WHERE NOT EXISTS (SELECT 1 FROM apps);
+        SELECT DISTINCT app_id, 'default', app_id, '' FROM events
+        WHERE NOT EXISTS (SELECT 1 FROM apps) AND app_id NOT IN (SELECT id FROM deleted_apps);
 ";
 
 /// The connection that writes. Its queries have to be short: everything that is stored waits for them.
@@ -164,6 +181,9 @@ pub struct Counts {
     pub installs: i64,
 }
 
+/// By day in UTC, as days since 1970.
+type Daily<T> = Vec<(i64, T)>;
+
 /// How often events with the same name were sent.
 pub struct EventCounts {
     pub name: Option<String>,
@@ -227,6 +247,13 @@ impl Database {
         // A restore writes the whole database there. Otherwise, the file would stay that large.
         connection.pragma_update(None, "journal_size_limit", MAX_KEPT_WAL_BYTES)?;
         connection.execute_batch(SCHEMA)?;
+        // Has everything that the overview counts, so SQLite does not read the much larger table.
+        // The old index is deleted last: this can take a while, and may be interrupted.
+        connection.execute_batch(&format!(
+            "CREATE INDEX IF NOT EXISTS events_for_overview ON events
+                (app_id, is_test, received_at, name, user, session, {VERSION}, {PLATFORM}, {SYSTEM}, {MODEL});
+             DROP INDEX IF EXISTS events_for_counts;"
+        ))?;
 
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).expect("the system provides random numbers");
@@ -337,16 +364,50 @@ impl Database {
         Ok(())
     }
 
-    /// Deletes an app and its events. Returns false if there is no app with this ID and name.
+    /// Deletes an app. Its events are not shown anymore, but have to be deleted with `delete_some_events`.
+    /// Returns false if there is no app with this ID and name.
     pub fn delete_app(&mut self, id: &str, name: &str) -> rusqlite::Result<bool> {
         let transaction = self.connection.transaction()?;
         let deleted = transaction.execute("DELETE FROM apps WHERE id = ?1 AND name = ?2", [id, name])?;
         if deleted > 0 {
-            transaction.execute("DELETE FROM events WHERE app_id = ?1", [id])?;
+            transaction.execute(
+                "INSERT INTO deleted_apps (id) VALUES (?1) ON CONFLICT (id) DO NOTHING",
+                [id],
+            )?;
             transaction.execute("DELETE FROM icons WHERE app_id = ?1", [id])?;
         }
         transaction.commit()?;
         Ok(deleted > 0)
+    }
+
+    /// Deletes some events of the deleted apps. Returns false if there are none left.
+    pub fn delete_some_events(&mut self) -> rusqlite::Result<bool> {
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let app: Option<String> = transaction
+            .query_row("SELECT id FROM deleted_apps LIMIT 1", [], |row| row.get(0))
+            .optional()?;
+        let Some(app) = app else {
+            return Ok(false);
+        };
+        let mut deleted = 0;
+        for is_test in [false, true] {
+            // The newest first: Live would have to skip them.
+            deleted += transaction
+                .prepare_cached(
+                    "DELETE FROM events WHERE id IN (
+                        SELECT id FROM events INDEXED BY events_for_live
+                        WHERE app_id = ?1 AND is_test = ?2 ORDER BY id DESC LIMIT ?3
+                     )",
+                )?
+                .execute(params![app, is_test, DELETED_AT_ONCE])?;
+        }
+        if deleted == 0 {
+            transaction.execute("DELETE FROM deleted_apps WHERE id = ?1", [&app])?;
+        }
+        transaction.commit()?;
+        Ok(true)
     }
 
     /// Adds to a copy of this database what has changed since it was made, and gives the logins of now to a prepared
@@ -532,6 +593,41 @@ fn app_ids(range: &Range) -> String {
     serde_json::Value::from(range.app_ids.clone()).to_string()
 }
 
+/// Turns texts into numbers, to count different ones without keeping them. Much faster than `count(DISTINCT)`, which
+/// sorts all of them. Among a million texts, the chance that two get the same number is less than 1 in 10 million.
+#[derive(Default)]
+struct Numbers(RandomState);
+
+impl Numbers {
+    /// `None` if there is no text.
+    fn of(&self, value: ValueRef) -> Option<u64> {
+        value.as_bytes().ok().map(|text| self.0.hash_one(text))
+    }
+}
+
+/// Counts events, and the different users and sessions they have.
+#[derive(Default)]
+struct Tally {
+    events: i64,
+    installs: i64,
+    users: HashSet<u64>,
+    sessions: HashSet<u64>,
+}
+
+impl Tally {
+    fn counts(&self) -> Counts {
+        Counts {
+            users: self.users.len() as i64,
+            sessions: self.sessions.len() as i64,
+            installs: self.installs,
+        }
+    }
+
+    fn events_and_users(&self) -> [i64; 2] {
+        [self.events, self.users.len() as i64]
+    }
+}
+
 impl Snapshot<'_> {
     /// Of all events, or 0.
     pub fn newest_id(&self) -> rusqlite::Result<i64> {
@@ -548,7 +644,7 @@ impl Snapshot<'_> {
         };
         let modes = filter.is_test.map_or(vec![false, true], |mode| vec![mode]);
         let (index, by_name) = match filter.name {
-            Some(_) => ("events_for_counts", "name IS ?4"),
+            Some(_) => ("events_for_overview", "name IS ?4"),
             None => ("events_for_live", "?4 IS NULL"),
         };
         let mut query = self.transaction.prepare_cached(&format!(
@@ -681,15 +777,35 @@ impl Snapshot<'_> {
             .query_row([app_id], |row| row.get(0))
     }
 
-    /// Counts for the whole range. Not the sum of the days: a user can come back on another day.
-    pub fn totals(&self, range: &Range) -> rusqlite::Result<Counts> {
-        let days = self.count(range, "0")?;
-        Ok(days.first().map_or_else(Counts::default, |(_, counts)| *counts))
-    }
-
-    /// Counts per day in UTC, as days since 1970. Days without events are left out.
-    pub fn daily(&self, range: &Range) -> rusqlite::Result<Vec<(i64, Counts)>> {
-        self.count(range, &format!("received_at / {DAY}"))
+    /// Counts for the whole range, and per day in UTC, as days since 1970. Days without events are left out.
+    /// The first is not the sum of the others: a user can come back on another day.
+    pub fn counts(&self, range: &Range) -> rusqlite::Result<(Counts, Daily<Counts>)> {
+        let mut query = self.transaction.prepare_cached(&format!(
+            "SELECT received_at / {DAY}, name IS ?5, user, session FROM events WHERE {IN_RANGE}"
+        ))?;
+        let mut rows = query.query(params![
+            app_ids(range),
+            range.is_test,
+            range.from,
+            range.to,
+            NEW_INSTALL
+        ])?;
+        let numbers = Numbers::default();
+        let mut all = Tally::default();
+        let mut days: BTreeMap<i64, Tally> = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let day = days.entry(row.get(0)?).or_default();
+            let is_install: bool = row.get(1)?;
+            let user = numbers.of(row.get_ref(2)?);
+            let session = numbers.of(row.get_ref(3)?);
+            for tally in [&mut all, day] {
+                tally.installs += i64::from(is_install);
+                tally.users.extend(user);
+                tally.sessions.extend(session);
+            }
+        }
+        let days = days.into_iter().map(|(day, tally)| (day, tally.counts())).collect();
+        Ok((all.counts(), days))
     }
 
     /// Whether there is anything to count.
@@ -703,45 +819,51 @@ impl Snapshot<'_> {
 
     /// The most frequent first.
     pub fn events(&self, range: &Range) -> rusqlite::Result<Vec<EventCounts>> {
-        self.transaction
-            .prepare_cached(&format!(
-                "SELECT name, count(*), count(DISTINCT user) FROM events WHERE {IN_RANGE}
-                 GROUP BY name ORDER BY count(*) DESC, name"
-            ))?
-            .query_map(params![app_ids(range), range.is_test, range.from, range.to], |row| {
-                Ok(EventCounts {
-                    name: row.get(0)?,
-                    count: row.get(1)?,
-                    users: row.get(2)?,
-                })
-            })?
-            .collect()
+        let mut query = self
+            .transaction
+            .prepare_cached(&format!("SELECT name, user FROM events WHERE {IN_RANGE}"))?;
+        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
+        let numbers = Numbers::default();
+        let mut names: HashMap<Option<u64>, (Option<String>, Tally)> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let tally = match names.entry(numbers.of(row.get_ref(0)?)) {
+                Entry::Occupied(entry) => &mut entry.into_mut().1,
+                Entry::Vacant(entry) => &mut entry.insert((row.get(0)?, Tally::default())).1,
+            };
+            tally.events += 1;
+            tally.users.extend(numbers.of(row.get_ref(1)?));
+        }
+        let mut events: Vec<_> = names
+            .into_values()
+            .map(|(name, tally)| {
+                let [count, users] = tally.events_and_users();
+                EventCounts { name, count, users }
+            })
+            .collect();
+        events.sort_unstable_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+        Ok(events)
     }
 
-    /// How often an event was sent, and by how many users.
-    pub fn event_total(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<[i64; 2]> {
-        self.transaction
-            .prepare_cached(&format!(
-                "SELECT count(*), count(DISTINCT user) FROM events WHERE {IN_RANGE} AND name IS ?5"
-            ))?
-            .query_row(
-                params![app_ids(range), range.is_test, range.from, range.to, name],
-                |row| Ok([row.get(0)?, row.get(1)?]),
-            )
-    }
-
-    /// The same per day in UTC, as days since 1970. Days without events are left out.
-    pub fn event_daily(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<Vec<(i64, [i64; 2])>> {
-        self.transaction
-            .prepare_cached(&format!(
-                "SELECT received_at / {DAY} AS day, count(*), count(DISTINCT user) FROM events
-                 WHERE {IN_RANGE} AND name IS ?5 GROUP BY day"
-            ))?
-            .query_map(
-                params![app_ids(range), range.is_test, range.from, range.to, name],
-                |row| Ok((row.get(0)?, [row.get(1)?, row.get(2)?])),
-            )?
-            .collect()
+    /// How often an event was sent, and by how many users: in the whole range, and per day in UTC, as days since 1970.
+    /// Days without events are left out.
+    pub fn event_counts(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<([i64; 2], Daily<[i64; 2]>)> {
+        let mut query = self.transaction.prepare_cached(&format!(
+            "SELECT received_at / {DAY}, user FROM events WHERE {IN_RANGE} AND name IS ?5"
+        ))?;
+        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to, name])?;
+        let numbers = Numbers::default();
+        let mut all = Tally::default();
+        let mut days: BTreeMap<i64, Tally> = BTreeMap::new();
+        while let Some(row) = rows.next()? {
+            let day = days.entry(row.get(0)?).or_default();
+            let user = numbers.of(row.get_ref(1)?);
+            for tally in [&mut all, day] {
+                tally.events += 1;
+                tally.users.extend(user);
+            }
+        }
+        let days = days.into_iter().map(|(day, tally)| (day, tally.events_and_users()));
+        Ok((all.events_and_users(), days.collect()))
     }
 
     /// The names of the parameters that the newest events with this name have.
@@ -814,64 +936,57 @@ impl Snapshot<'_> {
         Ok(breakdown)
     }
 
-    /// At most `limit` of each kind. Reads the parameters of every event, but only once for all kinds.
+    /// At most `limit` of each kind.
     pub fn top_values(&self, range: &Range, limit: usize) -> rusqlite::Result<TopValues> {
         let mut query = self.transaction.prepare_cached(&format!(
-            "WITH seen AS MATERIALIZED (
-                SELECT DISTINCT user,
-                    CAST(json_extract(parameters, '$.\"TelemetryDeck.AppInfo.version\"') AS TEXT) AS version,
-                    CAST(json_extract(parameters, '$.\"TelemetryDeck.Device.platform\"') AS TEXT) AS platform,
-                    CAST(json_extract(parameters, '$.\"TelemetryDeck.Device.systemMajorVersion\"') AS TEXT) AS system,
-                    CAST(json_extract(parameters, '$.\"TelemetryDeck.Device.modelName\"') AS TEXT) AS model
-                FROM events WHERE {IN_RANGE}
-             ), kinds AS (
-                SELECT 0 AS kind, user, version AS text FROM seen
-                UNION ALL
-                -- Some SDKs send 'iOS 26', the one for Kotlin only '16'.
-                SELECT 1, user, CASE WHEN ifnull(system, '') = '' THEN platform
-                    WHEN system GLOB '[0-9]*' AND platform <> '' THEN platform || ' ' || system
-                    ELSE system END FROM seen
-                UNION ALL
-                SELECT 2, user, model FROM seen
-             )
-             SELECT kind, text, count(DISTINCT user) AS users FROM kinds WHERE text <> ''
-             GROUP BY kind, text ORDER BY users DESC, text"
+            "SELECT user, {VERSION}, {PLATFORM}, {SYSTEM}, {MODEL} FROM events WHERE {IN_RANGE}"
         ))?;
         let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
-        let mut top = TopValues::default();
+        let numbers = Numbers::default();
+        let mut seen = HashSet::new();
+        let mut kinds: [HashMap<String, HashSet<u64>>; 3] = Default::default();
         while let Some(row) = rows.next()? {
-            let values = match row.get(0)? {
-                0 => &mut top.versions,
-                1 => &mut top.systems,
-                _ => &mut top.models,
+            let mut values = [None; 5];
+            for (index, value) in values.iter_mut().enumerate() {
+                *value = numbers.of(row.get_ref(index)?);
+            }
+            // Nearly all events have the same values as another one of their user.
+            let Some(user) = values[0].filter(|_| seen.insert(numbers.0.hash_one(values))) else {
+                continue;
             };
-            if values.len() < limit {
-                values.push((row.get(1)?, row.get(2)?));
+            let system = system_name(row.get(2)?, row.get(3)?);
+            for (users, value) in kinds.iter_mut().zip([row.get(1)?, system, row.get(4)?]) {
+                if let Some(value) = value.filter(|value: &String| !value.is_empty()) {
+                    users.entry(value).or_default().insert(user);
+                }
             }
         }
-        Ok(top)
+        let [versions, systems, models] = kinds.map(|values| {
+            let mut values: Vec<_> = values
+                .into_iter()
+                .map(|(value, users)| (value, users.len() as i64))
+                .collect();
+            values.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+            values.truncate(limit);
+            values
+        });
+        Ok(TopValues {
+            versions,
+            systems,
+            models,
+        })
     }
+}
 
-    fn count(&self, range: &Range, group: &str) -> rusqlite::Result<Vec<(i64, Counts)>> {
-        self.transaction
-            .prepare_cached(&format!(
-                "SELECT {group} AS day, count(DISTINCT user), count(DISTINCT session), count(*) FILTER (WHERE name = ?5)
-                 FROM events WHERE {IN_RANGE}
-                 GROUP BY day ORDER BY day"
-            ))?
-            .query_map(
-                params![app_ids(range), range.is_test, range.from, range.to, NEW_INSTALL],
-                |row| {
-                    Ok((
-                        row.get(0)?,
-                        Counts {
-                            users: row.get(1)?,
-                            sessions: row.get(2)?,
-                            installs: row.get(3)?,
-                        },
-                    ))
-                },
-            )?
-            .collect()
+/// Some SDKs send "iOS 26" as the version of the system, the one for Kotlin only "16".
+fn system_name(platform: Option<String>, system: Option<String>) -> Option<String> {
+    let Some(system) = system.filter(|system| !system.is_empty()) else {
+        return platform;
+    };
+    match platform {
+        Some(platform) if !platform.is_empty() && system.starts_with(|first: char| first.is_ascii_digit()) => {
+            Some(format!("{platform} {system}"))
+        }
+        _ => Some(system),
     }
 }

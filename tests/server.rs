@@ -1172,6 +1172,56 @@ async fn deleting_an_app_deletes_its_events() {
     }
 }
 
+#[test]
+fn events_of_a_deleted_app_are_deleted_in_steps() {
+    let path = new_database();
+    let mut database = Database::open(&path).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    let events: Vec<_> = (0..1500).map(|number| event(&format!("E{number}"))).collect();
+    let batch = plainstats::event::parse_batch(json!(events).to_string().as_bytes()).unwrap();
+    database.insert(&batch).unwrap();
+    assert!(!database.delete_some_events().unwrap(), "no app is deleted");
+    assert!(database.delete_app("ABC", "").unwrap());
+    assert!(database.delete_some_events().unwrap());
+    assert_eq!(db::contents(&path).unwrap().events, 500);
+    let shown = |path: &str| db::read(path, |database| database.latest(&db::Filter::default(), 0, 10, |_| ())).unwrap();
+    assert!(shown(&path).is_empty());
+
+    // The server was stopped in between. The app must not come back, although there is no other.
+    drop(database);
+    let mut database = Database::open(&path).unwrap();
+    assert!(db::read(&path, |database| database.apps()).unwrap().is_empty());
+    while database.delete_some_events().unwrap() {}
+    assert_eq!(db::contents(&path).unwrap().events, 0);
+}
+
+/// Otherwise, pages get many times slower with a large database, but nothing else would show it.
+#[test]
+fn overview_only_reads_the_index() {
+    let path = new_database();
+    drop(Database::open(&path).unwrap());
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    let index: String = connection
+        .query_row(
+            "SELECT sql FROM sqlite_schema WHERE name = 'events_for_overview'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let columns = &index[index.find("user,").unwrap()..index.rfind(')').unwrap()];
+    let plan: String = connection
+        .query_row(
+            &format!(
+                "EXPLAIN QUERY PLAN SELECT {columns} FROM events
+                 WHERE app_id = 'A' AND is_test = 0 AND received_at >= 1 AND received_at < 2"
+            ),
+            [],
+            |row| row.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("USING COVERING INDEX events_for_overview"), "{plan}");
+}
+
 #[tokio::test]
 async fn invalid_details_are_refused() {
     let server = server();
