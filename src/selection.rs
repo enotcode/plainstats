@@ -41,6 +41,11 @@ impl Selection {
         }
     }
 
+    /// The same events, but in another number of days until today.
+    pub fn with_days(&self, days: i64) -> Self {
+        Self { days, ..self.clone() }
+    }
+
     /// As days since 1970.
     pub fn today(&self) -> i64 {
         self.now / DAY

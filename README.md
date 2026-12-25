@@ -4,11 +4,11 @@ Lightweight self-hosted analytics for apps and games. One Rust binary, one SQLit
 
 Plainstats accepts events in the format of the [TelemetryDeck ingest API v3](https://docs.telemetrydeck.com/ingest/v3/), so it works with TelemetryDeck SDKs that use this version and support a custom server, such as [telemetrydeck-godot](https://github.com/enotcode/telemetrydeck-godot).
 
-**Status:** early development. It shows users, sessions and new installs per day, the most common app versions, platforms and devices, how many new users come back, how often each event was sent and with which parameters, and events live as they arrive. See the [changelog](CHANGELOG.md) for what is new.
+**Status:** early development. It shows users, sessions and new installs per day, weekly and monthly active users, the most common app versions, platforms and devices, how many new users come back, how often each event was sent and with which parameters, and events live as they arrive. See the [changelog](CHANGELOG.md) for what is new.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
-  <img src="docs/overview-light.png" alt="The overview: users, sessions and new installs per day in the last 30 days, with example data">
+  <img src="docs/overview-light.png" alt="The overview: weekly and monthly active users, and users, sessions and new installs per day in the last 30 days, with example data">
 </picture>
 
 ## Run it
@@ -205,6 +205,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 - A million events take around 2 GB, depending on their parameters. With 5 million, the overview of a year takes a few seconds. Only the breakdown of a frequent event over a long period can take a minute or more: it reads all of these events from the disk.
 - A batch that is sent twice is stored once.
 - Days are in UTC, by the clock of the device.
+- Weekly and monthly active users are those who sent an event in the last 7 and 30 days, including today. They do not depend on the selected period, and someone who comes back counts once.
 - New installs are counted from the event `TelemetryDeck.Acquisition.newInstallDetected`. If you add an SDK to an app that is already released, existing users look new once.
 - Retention starts with the same event. Someone came back after 7 days if the app sent an event on exactly that day, not before or after it. Days that are not over yet do not count, and with several apps, each one is counted on its own.
 - Test events are never mixed into the overview: switch the mode to see them.

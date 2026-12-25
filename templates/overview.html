@@ -33,6 +33,17 @@
           <dd class="{% if loop.first %}text-6xl{% else %}text-4xl{% endif %} font-bold tracking-tighter">{{ total.value }}</dd>
           <dd class="text-sm text-muted">{{ total.change }}</dd>
         </dl>
+        {% if loop.first %}
+        <dl class="mt-5 flex flex-wrap gap-x-12 gap-y-4">
+          {% for total in active %}
+          <div class="flex flex-wrap items-baseline gap-x-3" data-active>
+            <dt class="w-full text-sm font-semibold">{{ total.label }}</dt>
+            <dd class="text-2xl font-bold tracking-tighter">{{ total.value }}</dd>
+            <dd class="text-sm text-muted">{{ total.change }}</dd>
+          </div>
+          {% endfor %}
+        </dl>
+        {% endif %}
         <div class="mt-5 {% if loop.first %}h-64{% else %}h-44{% endif %}" data-chart="{{ loop.index }}" role="img" aria-label="{{ total.label }} per day. The table below has the same numbers."></div>
       </section>
       {% endfor %}

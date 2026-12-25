@@ -854,6 +854,20 @@ impl Snapshot<'_> {
         Ok((all.counts(), days))
     }
 
+    /// How many different users sent events.
+    pub fn users(&self, range: &Range) -> rusqlite::Result<i64> {
+        let mut query = self
+            .transaction
+            .prepare_cached(&format!("SELECT user FROM events WHERE {IN_RANGE}"))?;
+        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
+        let numbers = Numbers::default();
+        let mut users = HashSet::new();
+        while let Some(row) = rows.next()? {
+            users.extend(numbers.of(row.get_ref(0)?));
+        }
+        Ok(users.len() as i64)
+    }
+
     /// Who installed an app on each day of the range, and how many of them used it exactly so many days later.
     /// Someone who installs two apps counts for each of them, and has to come back to the same one.
     /// Days without new installs are left out.

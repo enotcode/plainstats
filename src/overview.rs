@@ -16,6 +16,10 @@ use crate::{
     web::{app_name, app_with_keys, has_events, respond},
 };
 
+/// The days in which weekly and monthly active users are counted, whatever the period.
+const WEEK: i64 = 7;
+const MONTH: i64 = 30;
+
 pub struct Total {
     pub label: &'static str,
     pub value: String,
@@ -37,6 +41,8 @@ struct OverviewPage {
     is_test: bool,
     days: i64,
     totals: [Total; 3],
+    /// Weekly and monthly active users.
+    active: [Total; 2],
     /// The newest first. Empty if there are no events.
     rows: Vec<DayView<3>>,
     /// One of the selected apps has events, but maybe not in this period.
@@ -74,18 +80,30 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
             let apps = database.apps()?;
             let range = selected.range(&apps);
             let (totals, daily) = database.counts(&range)?;
+            let previous = database.counts(&selected.previous(&range))?.0;
+            // Now and before.
+            let active = |days| -> rusqlite::Result<[i64; 2]> {
+                if days == selected.days {
+                    return Ok([totals.users, previous.users]);
+                }
+                let selected = selected.with_days(days);
+                let range = selected.range(&apps);
+                Ok([database.users(&range)?, database.users(&selected.previous(&range))?])
+            };
+            let active = [active(WEEK)?, active(MONTH)?];
             Ok((
                 apps,
                 totals,
-                database.counts(&selected.previous(&range))?.0,
+                previous,
+                active,
                 daily,
                 totals.users == 0 && database.has_events(&selected.other_mode(&range))?,
             ))
         })
         .await;
 
-    respond(
-        result.map(|(apps, totals, previous, daily, other_mode_has_events)| OverviewPage {
+    respond(result.map(
+        |(apps, totals, previous, active, daily, other_mode_has_events)| OverviewPage {
             has_events: has_events(&apps, &selection.app),
             app_with_keys: app_with_keys(&apps, &selection.app),
             apps,
@@ -96,6 +114,10 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
                 total("Users", totals.users, previous.users, days),
                 total("Sessions", totals.sessions, previous.sessions, days),
                 total("New installs", totals.installs, previous.installs, days),
+            ],
+            active: [
+                total("Weekly active users", active[0][0], active[0][1], WEEK),
+                total("Monthly active users", active[1][0], active[1][1], MONTH),
             ],
             rows: if daily.is_empty() {
                 Vec::new()
@@ -110,8 +132,8 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
                 }
             },
             other_mode_has_events,
-        }),
-    )
+        },
+    ))
 }
 
 pub fn total(label: &'static str, current: i64, previous: i64, days: i64) -> Total {

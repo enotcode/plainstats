@@ -513,7 +513,7 @@ fn played(user: &str, session: &str, ago: Duration) -> Value {
     event
 }
 
-/// The three totals of the overview, each with its change.
+/// The totals of the overview, each with its change: users, weekly and monthly active users, sessions, new installs.
 fn totals(html: &str) -> Vec<String> {
     html.split("<dd ")
         .skip(1)
@@ -562,7 +562,11 @@ async fn overview_counts_per_day_and_in_total() {
     );
     assert_eq!(day(&page, Duration::ZERO), ["1", "2", "0"]);
     let none = "none in the previous 30 days";
-    assert_eq!(totals(&page), ["2", none, "4", none, "1", none]);
+    let no_week = "none in the previous 7 days";
+    assert_eq!(
+        totals(&page),
+        ["2", none, "2", no_week, "2", none, "4", none, "1", none]
+    );
     assert_eq!(page.matches("<time ").count(), 30);
     assert_eq!(open(&server, "/?days=7").await.matches("<time ").count(), 7);
     assert_eq!(open(&server, "/?days=all").await.matches("<time ").count(), 30);
@@ -584,6 +588,44 @@ async fn overview_compares_with_the_same_time_of_the_previous_period() {
     ingest(&server, "/v3/com.example/", &batch).await;
     let page = open(&server, "/?days=7").await;
     assert_eq!(totals(&page)[..2], ["3", "+50% vs previous 7 days"]);
+}
+
+#[tokio::test]
+async fn active_users_do_not_depend_on_the_period() {
+    let server = server();
+    let days = Duration::days;
+    let mut other = played("g", "S1", Duration::ZERO);
+    other["appID"] = json!("other");
+    let mut test = played("h", "S1", Duration::ZERO);
+    test["isTestMode"] = json!("true");
+    let batch = json!([
+        // Several events and days, but one user.
+        played("a", "S1", Duration::ZERO),
+        played("a", "S2", days(6)),
+        played("a", "S3", days(20)),
+        played("b", "S1", days(6)),
+        // Before this week.
+        played("c", "S1", days(8)),
+        played("d", "S1", days(29)),
+        // Before this month.
+        played("e", "S1", days(31)),
+        played("f", "S1", days(80)),
+        other,
+        test,
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+    for period in [7, 30, 90, 365] {
+        let page = open(&server, &format!("/?days={period}")).await;
+        assert_eq!(
+            totals(&page)[2..6],
+            ["3", "+200% vs previous 7 days", "5", "+400% vs previous 30 days"],
+            "{period} days"
+        );
+    }
+    let page = open(&server, "/?app=OTHER&days=90").await;
+    assert_eq!([&totals(&page)[2], &totals(&page)[4]], ["1", "1"]);
+    let page = open(&server, "/?mode=test&days=90").await;
+    assert_eq!([&totals(&page)[2], &totals(&page)[4]], ["1", "1"]);
 }
 
 #[tokio::test]
