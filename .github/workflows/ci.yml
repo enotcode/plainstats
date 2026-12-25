@@ -17,3 +17,23 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets --locked -- -D warnings
       - run: cargo test --locked
+
+  # The image is only tried here, not published.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v6
+      - run: docker build -t plainstats .
+      - name: Start it and wait until it is healthy
+        run: |
+          docker run -d --name plainstats --read-only --cap-drop ALL --security-opt no-new-privileges:true \
+            -e PLAINSTATS_PASSWORD=only-for-this-test -v data:/data plainstats
+          for _ in $(seq 30); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' plainstats)
+            if [ "$status" = healthy ]; then exit 0; fi
+            sleep 2
+          done
+          echo "Not healthy after a minute: $status"
+          docker logs plainstats
+          exit 1
