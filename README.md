@@ -6,6 +6,11 @@ Plainstats accepts events in the format of the [TelemetryDeck ingest API v3](htt
 
 **Status:** early development. It shows users, sessions and new installs per day, the most common app versions, platforms and devices, how many new users come back, how often each event was sent and with which parameters, and events live as they arrive. See the [changelog](CHANGELOG.md) for what is new.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
+  <img src="docs/overview-light.png" alt="The overview: users, sessions and new installs per day in the last 30 days, with example data">
+</picture>
+
 ## Run it
 
 Requires [Rust](https://rustup.rs).
