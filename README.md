@@ -50,7 +50,7 @@ Who takes care of the domain and HTTPS?
 
 See [Set up the proxy](#set-up-the-proxy) for what your own proxy has to do. Caddy from `compose.https.yaml` needs no more settings.
 
-Update with `git pull` and the same command. The database is in the volume `plainstats_data`.
+The database is in the volume `plainstats_data`. See [Update](#update) for how to get a new version.
 
 ### Set up the proxy
 
@@ -101,6 +101,38 @@ Plainstats only believes `X-Forwarded-For` if the request comes from a private a
 - **Login:** after 10 wrong passwords, an address can try one more per minute. Until then, the right one is refused too. Restarting Plainstats resets this.
 
 IPv6 addresses count per /64 network. The addresses are only kept in memory. This does not stop an attack from very many addresses: for that, use the protection of your hosting provider or a CDN.
+
+### Update
+
+1. Read the [changelog](CHANGELOG.md) from your version on: it says if you have to change something. Since 0.2.1, **About** in the header shows your version.
+2. Make a backup under **Backups** and download it. The daily one can be almost a day old.
+3. Install the new version. With a hosting panel, deploy again. With Docker Compose:
+
+   ```sh
+   git pull
+   docker compose up -d --build
+   ```
+
+   Without Docker, run `git pull`, stop the server and start it again with `cargo run --release`.
+
+The branch `main` has the latest release. You can skip versions: the database is updated by itself at the first start. With a large one, this can take a while, and Plainstats does not answer until it is done. SDKs that keep their events send them again later.
+
+#### Go back to an older version
+
+The database of a newer version is not made for older ones, so go back together with the backup from before the update. Events that arrived after it are not in it. With Docker Compose, for example back to 0.2.1, with the backup as `before-update.db`:
+
+```sh
+git checkout v0.2.1
+docker compose build
+docker compose stop plainstats
+docker run --rm -v plainstats_data:/data alpine sh -c 'mkdir /data/newer && mv /data/plainstats.db* /data/newer/'
+docker compose run --rm -T plainstats restore - < before-update.db
+docker compose up -d
+```
+
+Restore before you start the server, as here: with an empty database, it does not know your apps, and SDKs may drop their events. The database of the newer version stays in `/data/newer` until you delete it. This works with 0.2.1 and later, because older versions have no `restore`.
+
+To update again later, run `git checkout main` first.
 
 ### Backups
 
@@ -173,6 +205,29 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 - User identifiers are hashed again with a random salt. The salt is in the database: if you lose the file, returning users look new.
 - Plainstats does not store IP addresses. It only keeps them in memory for the [limits](#limits), but your proxy may log them.
 - Requests may be up to 32 MB. If your proxy has a lower limit, raise it. Larger ones are answered with status 413, for which SDKs may drop the events.
+
+## Limitations
+
+- There is one login, and everyone who has it can see and change everything.
+- Only one server can use a database. It has to be on a disk of that server, not on a network drive: SQLite does not support that in the mode Plainstats uses.
+- Events are kept until you delete their app. There is no way to delete only old ones, or those of one user.
+- There is no API to read the statistics. To use the data elsewhere, download a backup: it is a normal SQLite file.
+- Of the TelemetryDeck API, only sending events with v3 is supported, not v1, v2 or queries.
+- An event can have up to 1 MB, and its name and the names of its parameters up to 1000 bytes. As in the original API, one invalid event rejects its whole batch. The status is then 422.
+
+## Compatibility
+
+Plainstats is at version 0.x, so its features and pages can still change. These things you can rely on:
+
+- **Your data:** a new version can open the database of every release since 0.1.0 and restore its backups. An update does not delete events or apps, and returning users stay the same.
+- **Your released apps:** they keep working without an update. The address `/v3/<namespace>/`, the app IDs and the format of the events stay valid.
+- **Your setup:** if a setting, a command or something your proxy has to do changes, the changelog says what to do.
+
+These can change with any version, so do not build on them:
+
+- The tables in the database, which matters if you read it with other programs
+- The addresses and the HTML of the dashboard, except `/health`
+- Whether an older version can open the database of a newer one
 
 ## Development
 

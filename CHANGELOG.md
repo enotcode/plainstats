@@ -7,6 +7,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 ### Added
 
 - The page of an app shows when its last event arrived, and what to check if events do not arrive.
+- The README explains how to update and how to go back to an older version, what Plainstats cannot do, and what stays compatible.
 
 ### Changed
 
