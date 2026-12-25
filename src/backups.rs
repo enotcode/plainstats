@@ -88,32 +88,58 @@ pub struct Settings {
     keep: usize,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Kind {
+    Scheduled,
+    Manual,
+    /// Added from another computer. Never deleted automatically, because it can be older than all others.
+    Uploaded,
+}
+
+impl Kind {
+    /// At the end of the name.
+    fn suffix(self) -> &'static str {
+        match self {
+            Kind::Scheduled => "",
+            Kind::Manual => "-manual",
+            Kind::Uploaded => "-uploaded",
+        }
+    }
+
+    fn label(self) -> &'static str {
+        match self {
+            Kind::Scheduled => "",
+            Kind::Manual => "by hand",
+            Kind::Uploaded => "uploaded",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Backup {
     /// Milliseconds since 1970.
     time: i64,
-    is_manual: bool,
+    kind: Kind,
 }
 
 impl Backup {
     fn name(&self) -> String {
         let time = OffsetDateTime::from_unix_timestamp(self.time / 1000).unwrap_or(OffsetDateTime::UNIX_EPOCH);
         let time = time.format(NAME_TIME).unwrap_or_default();
-        let kind = if self.is_manual { "-manual" } else { "" };
-        format!("plainstats-{time}{kind}.db")
+        format!("plainstats-{time}{}.db", self.kind.suffix())
     }
 
     /// `None` for all files that are not backups. They are never listed, sent or deleted.
     fn from_name(name: &str) -> Option<Self> {
         let rest = name.strip_prefix("plainstats-")?.strip_suffix(".db")?;
-        let (time, is_manual) = match rest.strip_suffix("-manual") {
-            Some(time) => (time, true),
-            None => (rest, false),
-        };
+        let (time, kind) = [Kind::Manual, Kind::Uploaded]
+            .into_iter()
+            .find_map(|kind| Some((rest.strip_suffix(kind.suffix())?, kind)))
+            .unwrap_or((rest, Kind::Scheduled));
         let time = PrimitiveDateTime::parse(time, NAME_TIME).ok()?;
         let backup = Self {
             time: time.assume_utc().unix_timestamp() * 1000,
-            is_manual,
+            kind,
         };
         (backup.name() == name).then_some(backup)
     }
@@ -221,12 +247,13 @@ fn remove(directory: &FilePath, backup: &Backup) -> io::Result<()> {
 }
 
 /// Deletes all but the newest ones, for each kind: manual ones do not replace those of the schedule.
+/// Uploaded ones are kept.
 fn remove_old(directory: &FilePath, keep: usize, now: i64) -> io::Result<()> {
     let mut backups = list(directory)?;
     // The clock was wrong when those from the future were made. They must not replace the others.
     backups.sort_by_key(|(backup, _)| backup.time > now);
-    for is_manual in [true, false] {
-        let same_kind = backups.iter().filter(|(backup, _)| backup.is_manual == is_manual);
+    for kind in [Kind::Manual, Kind::Scheduled] {
+        let same_kind = backups.iter().filter(|(backup, _)| backup.kind == kind);
         for (old, _) in same_kind.skip(keep) {
             remove(directory, old)?;
         }
@@ -247,10 +274,10 @@ fn free_space(directory: &FilePath) -> Result<u64, String> {
     Ok(disk.f_bavail * disk.f_frsize)
 }
 
-/// Moves a finished file to the backups made by hand. Never replaces one: if there is one of the same second,
+/// Moves a finished file to the backups. Never replaces one: if there is one of the same second,
 /// it gets the next.
-fn keep_file(directory: &FilePath, file: &Temporary, time: i64) -> Result<Backup, String> {
-    let mut backup = Backup { time, is_manual: true };
+fn keep_file(directory: &FilePath, file: &Temporary, time: i64, kind: Kind) -> Result<Backup, String> {
+    let mut backup = Backup { time, kind };
     while directory.join(backup.name()).exists() {
         backup.time += 1000;
     }
@@ -290,34 +317,53 @@ pub fn receive(database: &str, input: &mut impl Read) -> Result<Temporary, Strin
     }
 }
 
-/// The first half of a restore, which changes nothing: checks the backup, makes a copy of it that can replace the
-/// database, and saves the database as it is now. Returns that copy and the new backup.
-fn prepare_restore(database: &str, source: &str) -> Result<(Temporary, Backup), String> {
-    db::check(source)?;
-    let directory = directory(database);
-    let prepared = Temporary::new(database)?;
-    // The prepared copy, the same again while it replaces the database, and the backup of the database.
-    let needed = size(source) * 2 + size(database);
-    if free_space(&directory)? < needed {
-        return Err(format!(
-            "there is not enough space on the disk. Restoring it needs {} for a while.",
-            format_size(needed)
-        ));
-    }
-    db::prepare_restore(source, prepared.path(), database).map_err(|error| error.to_string())?;
-    let current = Temporary::new(database)?;
-    db::back_up(database, current.path())
-        .map_err(|error| format!("the current database could not be saved first: {error}"))?;
-    // Older backups are not deleted now: the restored one could be among them.
-    let saved = keep_file(&directory, &current, now())?;
-    Ok((prepared, saved))
+/// What a restore needs, made without blocking anyone.
+struct Restore {
+    /// The backup, ready to replace the database.
+    prepared: Temporary,
+    /// A copy of the current database.
+    current: Temporary,
+    directory: PathBuf,
 }
 
-fn restored_text(saved: &Backup) -> String {
-    format!(
-        "The backup was restored. What was there before is saved as the backup of {} UTC, made by hand.",
-        format_time(saved.time)
-    )
+impl Restore {
+    /// Checks the backup first. Changes nothing.
+    fn prepare(database: &str, source: &str) -> Result<Self, String> {
+        db::check(source)?;
+        let directory = directory(database);
+        let prepared = Temporary::new(database)?;
+        // The prepared copy, the same again while it replaces the database, and the backup of the database.
+        let needed = size(source) * 2 + size(database);
+        if free_space(&directory)? < needed {
+            return Err(format!(
+                "there is not enough space on the disk. Restoring it needs {} for a while.",
+                format_size(needed)
+            ));
+        }
+        db::prepare_restore(source, prepared.path()).map_err(|error| error.to_string())?;
+        let current = Temporary::new(database)?;
+        db::back_up(database, current.path())
+            .map_err(|error| format!("the current database could not be saved first: {error}"))?;
+        Ok(Self {
+            prepared,
+            current,
+            directory,
+        })
+    }
+
+    /// Replaces the database, which must not be changed by others in the meantime. Returns the backup of what was
+    /// there before, with everything that was stored since the first step.
+    fn finish(self, database: &mut Database) -> Result<Backup, String> {
+        database
+            .catch_up(self.current.path(), self.prepared.path())
+            .map_err(|error| format!("the current database could not be saved first: {error}"))?;
+        // Older backups are not deleted now: the restored one could be among them.
+        let saved = keep_file(&self.directory, &self.current, now(), Kind::Manual)?;
+        database
+            .replace_with(self.prepared.path())
+            .map_err(|error| error.to_string())?;
+        Ok(saved)
+    }
 }
 
 /// Replaces the database with a backup, also while the server runs. Returns a message about it.
@@ -327,11 +373,16 @@ pub fn restore_file(database: &str, source: &str) -> Result<String, String> {
     db::contents(source).map_err(failed)?;
     // On a new server, there may be no database yet.
     let mut current = Database::open(database).map_err(|error| failed(format!("{database}: {error}")))?;
-    let (prepared, saved) = prepare_restore(database, source).map_err(failed)?;
-    current
-        .replace_with(prepared.path())
-        .map_err(|error| failed(error.to_string()))?;
-    Ok(restored_text(&saved))
+    let restore = Restore::prepare(database, source).map_err(failed)?;
+    let saved = restore.finish(&mut current).map_err(failed)?;
+    Ok(format!("The backup was restored. {}", saved_text(&saved)))
+}
+
+fn saved_text(saved: &Backup) -> String {
+    format!(
+        "What was there before is saved as the backup of {} UTC, made by hand.",
+        format_time(saved.time)
+    )
 }
 
 /// For example "2 apps and 1,234 events, the last one from Dec 24, 2026, 3:04 UTC".
@@ -382,7 +433,7 @@ fn next(settings: Settings, backups: &[(Backup, u64)], retry_in: Duration, now: 
     // Without those from the future: the clock was wrong when they were made.
     let last = backups
         .iter()
-        .find(|(backup, _)| !backup.is_manual && backup.time <= now);
+        .find(|(backup, _)| backup.kind == Kind::Scheduled && backup.time <= now);
     let next = last.map_or(now, |(backup, _)| backup.time + settings.schedule * DAY);
     Some(next.max(now + retry_in.as_millis() as i64))
 }
@@ -416,15 +467,42 @@ fn start(app: &App, task: Task) -> bool {
     true
 }
 
+/// The same for what someone has asked for. They are told if it does not start.
+fn start_by_hand(app: &App, task: Task) -> bool {
+    let is_started = start(app, task);
+    let mut progress = progress(app);
+    if is_started {
+        progress.notice = None;
+    } else if progress.running != Some(task) {
+        // After a double click, the first one runs and shows its own result.
+        let action = match task {
+            Task::BackUp => "No backup was made",
+            Task::Check => "The backup was not checked",
+            Task::Restore => "The backup was not restored",
+        };
+        progress.notice = Some(Notice {
+            is_error: true,
+            text: format!("{action}, because something else was still running. Try again when it is finished."),
+        });
+    }
+    is_started
+}
+
 /// Does nothing if something else is running.
 async fn run(app: App, is_manual: bool) {
-    if !start(&app, Task::BackUp) {
+    let is_started = if is_manual {
+        start_by_hand(&app, Task::BackUp)
+    } else {
+        start(&app, Task::BackUp)
+    };
+    if !is_started {
         return;
     }
     let result = match settings(&app).await {
         Ok(settings) => {
             let config = app.config.clone();
-            let backup = Backup { time: now(), is_manual };
+            let kind = if is_manual { Kind::Manual } else { Kind::Scheduled };
+            let backup = Backup { time: now(), kind };
             blocking_result(move || create(&config.database, &backup, settings.keep)).await
         }
         Err(error) => Err(error),
@@ -435,9 +513,6 @@ async fn run(app: App, is_manual: bool) {
     let mut progress = progress(&app);
     progress.running = None;
     progress.failure = result.err().map(|error| (error, Instant::now()));
-    if is_manual {
-        progress.notice = None;
-    }
 }
 
 /// Shows how something ended until the next time.
@@ -458,7 +533,7 @@ fn notice(result: Result<String, String>) -> Notice {
 
 /// Does nothing if something else is running.
 async fn run_check(app: App, backup: Backup) {
-    if !start(&app, Task::Check) {
+    if !start_by_hand(&app, Task::Check) {
         return;
     }
     let time = format_time(backup.time);
@@ -474,18 +549,17 @@ async fn run_check(app: App, backup: Backup) {
 
 /// Does nothing if something else is running.
 async fn run_restore(app: App, backup: Backup) {
-    if !start(&app, Task::Restore) {
+    if !start_by_hand(&app, Task::Restore) {
         return;
     }
     let config = app.config.clone();
     let path = directory(&config.database).join(backup.name());
     let result = async {
-        let (prepared, saved) =
-            blocking_result(move || prepare_restore(&config.database, &path.to_string_lossy())).await?;
+        let restore = blocking_result(move || Restore::prepare(&config.database, &path.to_string_lossy())).await?;
         // New events wait only for this part.
-        app.write(move |database| database.replace_with(prepared.path()))
-            .await?;
-        Ok(restored_text(&saved))
+        let saved = app.write(move |database| Ok(restore.finish(database))).await??;
+        let time = format_time(backup.time);
+        Ok(format!("The backup of {time} UTC was restored. {}", saved_text(&saved)))
     };
     let result = result.await.map_err(|error: String| {
         let time = format_time(backup.time);
@@ -532,7 +606,8 @@ pub async fn keep_schedule(app: App) {
 struct BackupView {
     name: String,
     time: String,
-    is_manual: bool,
+    /// Empty for those of the schedule.
+    kind: &'static str,
     size: String,
 }
 
@@ -591,7 +666,7 @@ async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
             .map(|(backup, size)| BackupView {
                 name: backup.name(),
                 time: format_time(backup.time),
-                is_manual: backup.is_manual,
+                kind: backup.kind.label(),
                 size: format_size(size),
             })
             .collect(),
@@ -713,7 +788,7 @@ async fn store_upload(app: &App, headers: &HeaderMap, mut form: Multipart) -> Re
     // Damage is looked for before it is restored: with a large file, that takes longer than browsers wait.
     blocking_result(move || {
         db::contents(file.path())?;
-        keep_file(&directory, &file, time.unwrap_or_else(now))
+        keep_file(&directory, &file, time.unwrap_or_else(now), Kind::Uploaded)
     })
     .await
 }
@@ -819,7 +894,94 @@ mod tests {
     const DAILY: Settings = Settings { schedule: 1, keep: 2 };
 
     fn backup(time: i64, is_manual: bool) -> Backup {
-        Backup { time, is_manual }
+        let kind = if is_manual { Kind::Manual } else { Kind::Scheduled };
+        Backup { time, kind }
+    }
+
+    fn new_app(database: String) -> App {
+        App::new(crate::Config {
+            address: String::new(),
+            database,
+            user: "me".into(),
+            password: "secret".into(),
+            rate_limit: 0,
+        })
+        .unwrap()
+    }
+
+    #[test]
+    fn restoring_keeps_what_was_stored_in_the_meantime() {
+        let (place, path) = new_place("meantime");
+        let source = place.join("source.db").to_str().unwrap().to_owned();
+        let mut database = Database::open(&path).unwrap();
+        let details = db::AppDetails::default;
+        let insert = |database: &mut Database, app: &str, name: &str| {
+            let event = serde_json::json!([{
+                "appID": app, "clientUser": "u", "sessionID": "s", "type": name,
+                "receivedAt": "2026-12-23T04:05:06.789Z", "isTestMode": "false",
+            }]);
+            let events = crate::event::parse_batch(event.to_string().as_bytes()).unwrap();
+            database.insert(&events).unwrap();
+        };
+        database.add_app("KEPT", &details()).unwrap();
+        database.add_app("DELETED", &details()).unwrap();
+        db::back_up(&path, &source).unwrap();
+        insert(&mut database, "KEPT", "Before");
+        insert(&mut database, "DELETED", "Before");
+        database.add_session(b"ended", 0, 100).unwrap();
+
+        let restore = Restore::prepare(&path, &source).unwrap();
+        insert(&mut database, "KEPT", "Meantime");
+        database.delete_app("DELETED", "").unwrap();
+        database.add_app("ADDED", &details()).unwrap();
+        database.delete_session(b"ended").unwrap();
+        database.add_session(b"new", 0, 100).unwrap();
+        let saved = restore.finish(&mut database).unwrap();
+
+        let saved = place.join("backups").join(saved.name());
+        let saved = db::check(saved.to_str().unwrap()).unwrap();
+        assert_eq!(
+            (saved.apps, saved.events),
+            (2, 2),
+            "KEPT and ADDED, with both events of KEPT"
+        );
+        assert_eq!(db::contents(&path).unwrap().events, 0);
+        assert!(database.has_session(b"new", 0).unwrap());
+        assert!(!database.has_session(b"ended", 0).unwrap());
+        assert_eq!(fs::read_dir(place.join("backups")).unwrap().count(), 1);
+        drop(database);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_restore_that_cannot_start_is_reported() {
+        let (place, database) = new_place("busy");
+        let app = new_app(database);
+        assert!(start(&app, Task::BackUp));
+        run_restore(app.clone(), backup(DAY, true)).await;
+        let text = progress(&app).notice.clone().unwrap().text;
+        assert!(text.contains("was not restored"), "{text}");
+        assert!(progress(&app).running == Some(Task::BackUp));
+        drop(app);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn uploaded_backups_are_not_deleted_automatically() {
+        let (place, _) = new_place("uploaded");
+        let uploaded = Backup {
+            time: DAY,
+            kind: Kind::Uploaded,
+        };
+        assert_eq!(Backup::from_name(&uploaded.name()), Some(uploaded.clone()));
+        write(
+            &place,
+            &[uploaded.clone(), backup(2 * DAY, true), backup(3 * DAY, true)],
+        );
+        remove_old(&place.join("backups"), 1, 4 * DAY).unwrap();
+        let left = left(&place);
+        fs::remove_dir_all(&place).unwrap();
+        assert_eq!(left, [backup(3 * DAY, true), uploaded]);
     }
 
     #[test]
@@ -897,14 +1059,7 @@ mod tests {
         let journal = place.join("backups").join(format!("{old}{UNFINISHED}-journal"));
         fs::write(&unfinished, "interrupted").unwrap();
         fs::write(&journal, "journal").unwrap();
-        let app = App::new(crate::Config {
-            address: String::new(),
-            database,
-            user: "me".into(),
-            password: "secret".into(),
-            rate_limit: 0,
-        })
-        .unwrap();
+        let app = new_app(database);
 
         clean_up(&app).await;
         assert!(!unfinished.exists());

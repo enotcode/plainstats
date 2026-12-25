@@ -1592,13 +1592,13 @@ async fn uploaded_backups_can_be_checked_and_restored() {
     let name = "plainstats-2026-12-24-030405.db";
     let file = std::fs::read(&copy).unwrap();
     let to = upload(&server, &cookie, name, &file).await;
-    assert_eq!(to, "/backups?restore=plainstats-2026-12-24-030405-manual.db");
+    assert_eq!(to, "/backups?restore=plainstats-2026-12-24-030405-uploaded.db");
     let page = open(&server, &to).await;
     assert!(page.contains("1 app and 200 events"), "{page}");
     assert_eq!(stored(&path), 0, "nothing is restored without asking");
     let again = upload(&server, &cookie, name, &file).await;
     assert_eq!(
-        again, "/backups?restore=plainstats-2026-12-24-030406-manual.db",
+        again, "/backups?restore=plainstats-2026-12-24-030406-uploaded.db",
         "none is replaced"
     );
 
@@ -1609,7 +1609,7 @@ async fn uploaded_backups_can_be_checked_and_restored() {
 
     post(&server, &format!("{backup}/restore"), "").await;
     let list = finished_list(&server).await;
-    assert!(list.contains("The backup was restored"), "{list}");
+    assert!(list.contains("UTC was restored"), "{list}");
     assert_eq!(stored(&path), 200);
     assert_eq!(list.matches(" data-backup>").count(), 3, "with the one of before");
     let (status, _) = visit(&server, "/backups", &cookie).await;

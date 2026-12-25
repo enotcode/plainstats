@@ -112,7 +112,7 @@ This protects from mistakes and failed updates, but not from losing the server o
 
 Every backup is checked for damage when it is made. On the page, **Check** does that again and shows what is in it, and **Restore** goes back to it. The server keeps running, and you stay logged in. Before anything is replaced, the backup is checked and the current database is saved as a new backup, so you can undo it. For a while, this needs free space for the database and twice the backup.
 
-To use a file from another computer, for example on a new server, add it under **Use a downloaded backup**. Your proxy has to accept requests of its size. If it does not, use the command line.
+To use a file from another computer, for example on a new server, add it under **Use a downloaded backup**. It is kept until you delete it. Your proxy has to accept requests of its size. If it does not, use the command line.
 
 The same works there, also while the server runs. With `-` instead of a file, backups are written to the output and read from the input:
 

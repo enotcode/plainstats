@@ -23,6 +23,8 @@ const NEW_INSTALL: &str = "TelemetryDeck.Acquisition.newInstallDetected";
 /// In milliseconds.
 pub const DAY: i64 = 24 * 60 * 60 * 1000;
 
+const MAX_KEPT_WAL_BYTES: i64 = 64 * 1024 * 1024;
+
 /// How long to wait for another process that is writing before a restore gives up.
 const RESTORE_PATIENCE: Duration = Duration::from_secs(10);
 
@@ -222,6 +224,8 @@ impl Database {
         connection.pragma_update(None, "journal_mode", "WAL")?;
         // Events are confirmed to the SDK after the commit, so a commit has to survive a power cut.
         connection.pragma_update(None, "synchronous", "FULL")?;
+        // A restore writes the whole database there. Otherwise, the file would stay that large.
+        connection.pragma_update(None, "journal_size_limit", MAX_KEPT_WAL_BYTES)?;
         connection.execute_batch(SCHEMA)?;
 
         let mut bytes = [0; 32];
@@ -343,6 +347,44 @@ impl Database {
         }
         transaction.commit()?;
         Ok(deleted > 0)
+    }
+
+    /// Adds to a copy of this database what has changed since it was made, and gives the logins of now to a prepared
+    /// backup. Otherwise, those that were ended since the backup would be valid again.
+    pub fn catch_up(&mut self, saved: &str, prepared: &str) -> rusqlite::Result<()> {
+        self.connection.execute("ATTACH ?1 AS saved", [saved])?;
+        let result = self
+            .connection
+            .execute("ATTACH ?1 AS prepared", [prepared])
+            .and_then(|_| {
+                let transaction = self
+                    .connection
+                    .transaction_with_behavior(TransactionBehavior::Immediate)?;
+                // Events never change. They are only added, or deleted with their app.
+                transaction.execute_batch(
+                    "DELETE FROM saved.events
+                        WHERE app_id IN (SELECT id FROM saved.apps EXCEPT SELECT id FROM main.apps);
+                     INSERT INTO saved.events
+                        SELECT * FROM main.events WHERE id > (SELECT id FROM saved.event_sequence);
+                     DELETE FROM saved.event_sequence;
+                     INSERT INTO saved.event_sequence SELECT * FROM main.event_sequence;
+                     DELETE FROM saved.apps;
+                     INSERT INTO saved.apps SELECT * FROM main.apps;
+                     DELETE FROM saved.icons;
+                     INSERT INTO saved.icons SELECT * FROM main.icons;
+                     DELETE FROM saved.settings;
+                     INSERT INTO saved.settings SELECT * FROM main.settings;
+                     DELETE FROM saved.sessions;
+                     INSERT INTO saved.sessions SELECT * FROM main.sessions;
+                     DELETE FROM prepared.sessions;
+                     INSERT INTO prepared.sessions (hash, expires_at) SELECT hash, expires_at FROM main.sessions;",
+                )?;
+                transaction.commit()
+            });
+        // The connection is still needed, also after an error.
+        let _ = self.connection.execute_batch("DETACH prepared");
+        self.connection.execute_batch("DETACH saved")?;
+        result
     }
 
     /// Replaces everything with the content of another database, or nothing if that fails.
@@ -472,19 +514,10 @@ pub fn check(path: &str) -> Result<Contents, String> {
     Ok(contents)
 }
 
-/// Makes a copy of a backup that is ready to replace the database: updated to this version, and with the
-/// logins of now. Otherwise, those that were ended since the backup would be valid again.
-pub fn prepare_restore(backup: &str, target: &str, database: &str) -> Result<(), Box<dyn Error>> {
+/// Makes a copy of a backup that is ready to replace the database, updated to this version.
+pub fn prepare_restore(backup: &str, target: &str) -> Result<(), Box<dyn Error>> {
     copy(backup, target)?;
     let prepared = Database::open(target)?.connection;
-    prepared.execute("ATTACH ?1 AS current", [database])?;
-    prepared.execute_batch(
-        "BEGIN;
-         DELETE FROM main.sessions;
-         INSERT INTO main.sessions (hash, expires_at) SELECT hash, expires_at FROM current.sessions;
-         COMMIT;
-         DETACH current;",
-    )?;
     // Everything in one file.
     prepared.pragma_update(None, "journal_mode", "DELETE")?;
     Ok(())
