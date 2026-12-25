@@ -654,6 +654,17 @@ impl Tally {
 }
 
 impl Snapshot<'_> {
+    /// Bytes of the file that hold nothing, for example after an app was deleted. SQLite fills them again
+    /// before the file grows.
+    pub fn empty_bytes(&self) -> rusqlite::Result<u64> {
+        let bytes: i64 = self.transaction.query_row(
+            "SELECT freelist_count * page_size FROM pragma_freelist_count, pragma_page_size",
+            [],
+            |row| row.get(0),
+        )?;
+        Ok(bytes.unsigned_abs())
+    }
+
     /// Of all events, or 0.
     pub fn newest_id(&self) -> rusqlite::Result<i64> {
         self.transaction

@@ -2,6 +2,7 @@
       {% if !error.is_empty() %}<p class="mb-6 max-w-prose text-danger" role="alert">The last backup failed: {{ error }}</p>{% endif %}
       {% if let Some(notice) = notice %}<p class="mb-6 max-w-prose{% if notice.is_error %} text-danger{% endif %}" role="{% if notice.is_error %}alert{% else %}status{% endif %}">{{ notice.text }}</p>{% endif %}
       <p class="text-muted" role="status">{% if let Some(task) = running %}{{ task.description() }}{% else if next.is_empty() %}Backups are only made when you press the button.{% else %}The next backup is made {{ next }}.{% endif %}</p>
+      <p class="mt-2 max-w-prose text-muted">The database takes {{ database_size }}.{% if !empty_size.is_empty() %} Of that, {{ empty_size }} is empty and is filled again before the file grows.{% endif %}</p>
       {% if !rows.is_empty() %}
       <div class="mt-6 overflow-x-auto">
         <table class="w-full text-right text-sm tabular-nums">

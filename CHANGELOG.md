@@ -2,6 +2,12 @@
 
 What is new for those who use Plainstats, the newest version first. The format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [Unreleased]
+
+### Added
+
+- **Backups** shows how much space the database takes, and how much of it is empty, for example after an app was deleted.
+
 ## [0.2.2]
 
 ### Added

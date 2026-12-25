@@ -621,6 +621,9 @@ struct ListPart {
     notice: Option<Notice>,
     /// Empty if there is no schedule.
     next: String,
+    database_size: String,
+    /// The part of it that holds nothing. Empty if that is hardly anything.
+    empty_size: String,
     total: String,
     rows: Vec<BackupView>,
 }
@@ -653,6 +656,9 @@ async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
         .as_ref()
         .map_or(Duration::ZERO, |(_, time)| RETRY_AFTER.saturating_sub(time.elapsed()));
     let next = next(settings, &backups, retry_in, now());
+    let empty = app.read(|database| database.empty_bytes()).await?;
+    let path = app.config.database.clone();
+    let database_size = blocking_result(move || Ok::<_, String>(size(&path))).await?;
     Ok(ListPart {
         running,
         notice,
@@ -661,6 +667,12 @@ async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
             Some(next) if next <= now() => "within a minute".into(),
             Some(next) => format!("on {} UTC", format_time(next)),
             None => String::new(),
+        },
+        database_size: format_size(database_size),
+        empty_size: if empty < 1_000_000 {
+            String::new()
+        } else {
+            format_size(empty)
         },
         total: format_size(backups.iter().map(|(_, size)| size).sum()),
         rows: backups
@@ -891,6 +903,8 @@ fn format_size(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+
     use super::*;
 
     const DAILY: Settings = Settings { schedule: 1, keep: 2 };
@@ -1123,6 +1137,25 @@ mod tests {
             [backup(4 * DAY, false), backup(3 * DAY, false), backup(DAY, true)]
         );
         assert_eq!(files, 4, "other files are kept, unfinished backups are not");
+    }
+
+    #[tokio::test]
+    async fn empty_space_of_the_database_is_shown() {
+        let (place, database) = new_place("empty-space");
+        let app = new_app(database.clone());
+        let part = async || list_part(&app, DAILY).await.unwrap();
+        assert_eq!(part().await.empty_size, "");
+
+        // What deleting a lot leaves behind.
+        Connection::open(&database)
+            .unwrap()
+            .execute_batch("CREATE TABLE large AS SELECT zeroblob(3000000) AS data; DROP TABLE large;")
+            .unwrap();
+        let after = part().await;
+        assert_eq!(after.empty_size, "3.0 MB");
+        assert!(after.render().unwrap().contains("Of that, 3.0 MB is empty"));
+        drop(app);
+        fs::remove_dir_all(place).unwrap();
     }
 
     #[test]

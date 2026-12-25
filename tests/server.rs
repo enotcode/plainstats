@@ -1402,6 +1402,10 @@ async fn backups_can_be_made_and_downloaded() {
     let page = open(&server, "/backups").await;
     assert!(page.contains("every day</summary>") && page.contains(">7</summary>"));
     assert_eq!(page.matches(" data-backup>").count(), 0);
+    assert!(
+        page.contains("The database takes ") && !page.contains("is empty"),
+        "{page}"
+    );
 
     let (status, to) = post(&server, "/backups", "").await;
     assert_eq!((status, to.as_str()), (StatusCode::SEE_OTHER, "/backups"));
