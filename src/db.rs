@@ -140,7 +140,7 @@ pub struct RegisteredApp {
     pub namespace: String,
     pub name: String,
     pub store_url: String,
-    /// Milliseconds since 1970.
+    /// When the last event arrived, in milliseconds since 1970. Not by the clock of the device, which may be wrong.
     pub last_event: Option<i64>,
 }
 
@@ -728,8 +728,10 @@ impl Snapshot<'_> {
         self.transaction
             .prepare_cached(
                 "SELECT id, namespace, name, store_url, nullif(max(
-                    ifnull((SELECT max(received_at) FROM events WHERE app_id = apps.id AND is_test = 0), 0),
-                    ifnull((SELECT max(received_at) FROM events WHERE app_id = apps.id AND is_test = 1), 0)
+                    ifnull((SELECT stored_at FROM events INDEXED BY events_for_live
+                            WHERE app_id = apps.id AND is_test = 0 ORDER BY id DESC LIMIT 1), 0),
+                    ifnull((SELECT stored_at FROM events INDEXED BY events_for_live
+                            WHERE app_id = apps.id AND is_test = 1 ORDER BY id DESC LIMIT 1), 0)
                  ), 0)
                  FROM apps ORDER BY name COLLATE NOCASE, id",
             )?

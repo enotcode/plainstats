@@ -1114,14 +1114,27 @@ async fn new_app_gets_keys_and_can_send_events() {
 
     let page = open(&server, &path).await;
     let link = "href=\"https://store.example/frog\"";
-    for text in [id, "org.new", "Frog &#38; Co", "http://localhost", link] {
+    for text in [
+        id,
+        "org.new",
+        "Frog &#38; Co",
+        "http://localhost",
+        link,
+        "No events have arrived yet",
+        "<details class=\"mt-5 border-t border-line pt-4\" open>",
+    ] {
         assert!(page.contains(text), "{text} is missing");
     }
     let mut first = event("First");
     first["appID"] = json!(id.to_lowercase());
     let answer = ingest(&server, "/v3/org.new/", &json!([first])).await;
     assert_eq!(answer, (StatusCode::OK, "1".into()));
-    assert!(open(&server, "/apps").await.contains("Last event Dec 23 04:05:06"));
+    let page = open(&server, &path).await;
+    assert!(page.contains("Last event arrived <strong>less than a minute ago</strong>"));
+    assert!(page.contains("Events do not arrive?") && !page.contains("pt-4\" open>"));
+    // When it arrived, not the time of the device.
+    let apps = open(&server, "/apps").await;
+    assert!(apps.contains("Last event ") && !apps.contains("Last event Dec 23 04:05:06"));
 }
 
 #[tokio::test]

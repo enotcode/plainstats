@@ -17,7 +17,7 @@ use crate::{
     app_form::{Messages, checked},
     db::{AppDetails, Database, RegisteredApp},
     overview::grouped,
-    web::{self, format_time, is_https, respond},
+    web::{self, format_age, format_time, is_https, now, respond},
 };
 
 /// The apps with the same namespace.
@@ -46,6 +46,9 @@ struct AppsPage {
 struct AppPage {
     app: RegisteredApp,
     base_url: String,
+    /// When the last event arrived, and how long ago. Empty if there are no events.
+    last_event: String,
+    last_event_age: String,
     events: String,
     form: AppDetails,
     errors: Messages,
@@ -170,6 +173,8 @@ async fn app_page(app: &App, id: String, headers: &HeaderMap, changes: Changes) 
         (form, Messages::default())
     });
     let page = AppPage {
+        last_event: found.last_event.map(format_time).unwrap_or_default(),
+        last_event_age: found.last_event.map(|time| format_age(time, now())).unwrap_or_default(),
         app: found,
         base_url: base_url(headers),
         events: grouped(events),

@@ -141,6 +141,19 @@ pub fn format_time(time: i64) -> String {
         .unwrap_or_default()
 }
 
+/// How long ago a time was, such as "5 minutes ago". Both are in milliseconds since 1970.
+pub fn format_age(time: i64, now: i64) -> String {
+    let minutes = (now - time) / 60_000;
+    let (count, unit) = match minutes {
+        ..1 => return "less than a minute ago".into(),
+        1..60 => (minutes, "minute"),
+        60..1440 => (minutes / 60, "hour"),
+        _ => (minutes / 1440, "day"),
+    };
+    let plural = if count == 1 { "" } else { "s" };
+    format!("{count} {unit}{plural} ago")
+}
+
 struct RowView {
     time: String,
     name: String,
@@ -345,6 +358,29 @@ pub fn respond<T: Template>(page: Result<T, String>) -> Response {
                 "Something went wrong, see the server log",
             )
                 .into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ages_are_rounded_down() {
+        const MINUTE: i64 = 60_000;
+        for (age, expected) in [
+            // The clock of the server was set back.
+            (-MINUTE, "less than a minute ago"),
+            (MINUTE - 1, "less than a minute ago"),
+            (MINUTE, "1 minute ago"),
+            (60 * MINUTE - 1, "59 minutes ago"),
+            (60 * MINUTE, "1 hour ago"),
+            (24 * 60 * MINUTE - 1, "23 hours ago"),
+            (24 * 60 * MINUTE, "1 day ago"),
+            (400 * 24 * 60 * MINUTE, "400 days ago"),
+        ] {
+            assert_eq!(format_age(1_000_000_000_000 - age, 1_000_000_000_000), expected);
         }
     }
 }

@@ -4,8 +4,13 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+### Added
+
+- The page of an app shows when its last event arrived, and what to check if events do not arrive.
+
 ### Changed
 
+- **My apps** shows when the last event of an app arrived at the server, not the time of the device, which may be wrong.
 - The overview, its top 5 lists and the events are several times faster if there are many events. The first start after the update takes longer with a large database, around 30 seconds for 5 million events, and the database gets around 10% larger.
 - Breakdowns that take long do not keep other pages waiting anymore.
 - The server starts faster with a large database.

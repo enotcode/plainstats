@@ -15,7 +15,7 @@ cp .env.example .env # then set a password in it
 cargo run --release
 ```
 
-Open http://127.0.0.1:8080 and log in with the user name and password from `.env`. Under **My apps**, add an app with a name and a namespace such as `com.example`. Its page shows the keys to copy into your SDK: app ID, namespace and base URL.
+Open http://127.0.0.1:8080 and log in with the user name and password from `.env`. Under **My apps**, add an app with a name and a namespace such as `com.example`. Its page shows the keys to copy into your SDK: app ID, namespace and base URL. It also shows when the last event arrived, and what to check if none do.
 
 ## Run it on a server
 
