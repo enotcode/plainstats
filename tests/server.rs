@@ -1712,6 +1712,38 @@ fn older_databases_keep_their_apps() {
     assert_eq!((apps[0].id.as_str(), apps[0].name.as_str()), ("ABC", "ABC"));
 }
 
+/// The README promises that updates work from the first release on.
+#[tokio::test]
+async fn databases_and_backups_of_the_first_release_work() {
+    let old = new_place();
+    let connection = rusqlite::Connection::open(&old).unwrap();
+    connection.execute_batch(include_str!("v0.1.0.sql")).unwrap();
+    drop(connection);
+    let restored = new_place();
+    backups::restore_file(&restored, &old).unwrap();
+
+    for (path, how) in [(old, "updated"), (restored, "restored")] {
+        let server = router(App::new(config(&path, "secret")).unwrap());
+        // The first three are already stored.
+        for batch in [
+            json!([event("Twice"), event("Twice"), event("Once")]),
+            json!([event("New")]),
+        ] {
+            let (status, answer) = ingest(&server, "/v3/com.example/", &batch).await;
+            assert_eq!(status, StatusCode::OK, "{how}: {answer}");
+        }
+        assert_eq!(stored(&path), 4, "{how}");
+        let users: i64 = rusqlite::Connection::open(&path)
+            .unwrap()
+            .query_row("SELECT count(DISTINCT user) FROM events", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(users, 1, "{how}: returning users stay the same");
+        let page = open(&server, "/live").await;
+        assert_eq!(count(&page), 4, "{how}");
+        assert!(page.contains("First game"), "{how}");
+    }
+}
+
 #[test]
 fn existing_database_keeps_event_sequence_after_reopening() {
     let path = new_database();
