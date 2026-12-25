@@ -18,6 +18,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Fixed
 
+- Docker could report the server as unhealthy while an update prepared a large database, so a hosting panel might have stopped it. It now has 30 minutes for that.
 - Deleting an app with many events stopped the whole server for as long as it took, sometimes minutes: no page could be opened and no events were stored. They are now deleted in the background.
 
 ## [0.2.1]

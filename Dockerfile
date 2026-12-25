@@ -22,5 +22,7 @@ ENV PLAINSTATS_REQUIRE_VOLUME=true
 USER 1000:1000
 EXPOSE 8080
 # Asked often, because some proxies wait for the first success. "--start-interval" would need Docker 25.
-HEALTHCHECK --interval=5s --timeout=5s --start-period=60s --retries=6 CMD ["/plainstats", "health"]
+# The first start of a new version may have to update a large database before the server answers. If it was
+# stopped as unhealthy, it would begin again. The start period ends early with the first success.
+HEALTHCHECK --interval=5s --timeout=5s --start-period=30m --retries=6 CMD ["/plainstats", "health"]
 ENTRYPOINT ["/plainstats"]
