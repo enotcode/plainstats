@@ -550,6 +550,7 @@ mod tests {
             database,
             user: "me".into(),
             password: "secret".into(),
+            rate_limit: 0,
         })
         .unwrap();
 

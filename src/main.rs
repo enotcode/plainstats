@@ -1,4 +1,4 @@
-use std::{env, time::Duration};
+use std::{env, net::SocketAddr, time::Duration};
 
 use plainstats::{App, Config, backups, config, db, health, router, volume};
 
@@ -47,7 +47,11 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
 
     tokio::spawn(backups::keep_schedule(app.clone()));
     let (stop, is_stopping) = tokio::sync::oneshot::channel();
-    let server = axum::serve(listener, router(app)).with_graceful_shutdown(async {
+    let server = axum::serve(
+        listener,
+        router(app).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
         shutdown().await;
         let _ = stop.send(());
     });

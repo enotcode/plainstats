@@ -48,7 +48,59 @@ Who takes care of the domain and HTTPS?
 | A proxy outside of Docker, such as nginx | `COMPOSE_FILE` with `compose.port.yaml`, and `PLAINSTATS_PORT` |
 | Nothing on the ports 80 and 443 | `COMPOSE_FILE` with `compose.https.yaml`, and `PLAINSTATS_DOMAIN`. This adds [Caddy](https://caddyserver.com), which gets a certificate by itself |
 
+See [Set up the proxy](#set-up-the-proxy) for what your own proxy has to do. Caddy from `compose.https.yaml` needs no more settings.
+
 Update with `git pull` and the same command. The database is in the volume `plainstats_data`.
+
+### Set up the proxy
+
+Whichever proxy you use, it should:
+
+- **Use HTTPS** for the domain. Otherwise the password is sent unencrypted.
+- **Keep the `Host` header and set `X-Forwarded-Proto`.** Otherwise the dashboard may reject changes or show a wrong base URL.
+- **Add the address of the client at the end of `X-Forwarded-For`.** Plainstats limits requests per address. Without this header, all devices share the limits, and anyone who tries wrong passwords can keep you from logging in.
+- **Accept requests of up to 32 MB.**
+- **Not redirect `/v3/`,** for example from HTTP to HTTPS: SDKs may lose events. Use the `https://` address in your apps.
+
+Caddy and Traefik send these headers by default. For Caddy, this is enough:
+
+```
+stats.example.com {
+	reverse_proxy 127.0.0.1:18080
+}
+```
+
+nginx needs them in its settings. Here, `18080` is your `PLAINSTATS_PORT`:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name stats.example.com;
+    ssl_certificate     /etc/letsencrypt/live/stats.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/stats.example.com/privkey.pem;
+
+    client_max_body_size 32m;
+
+    location / {
+        proxy_pass http://127.0.0.1:18080;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    }
+}
+```
+
+Plainstats only believes `X-Forwarded-For` if the request comes from a private address, such as the same server or a Docker network, and only its last entry: clients can write the others themselves. So:
+
+- Do not make the port of Plainstats itself reachable from the internet.
+- If there is a CDN such as Cloudflare in front of your proxy, the last entry is the address of the CDN, which many devices share. Let the proxy take the address of the client from the CDN, in nginx with [`set_real_ip_from` and `real_ip_header`](https://nginx.org/en/docs/http/ngx_http_realip_module.html), and only from the addresses of the CDN.
+
+### Limits
+
+- **Events:** each address can send 600 batches per minute. More are answered with status 503 and `Retry-After`, as when the server is busy, so SDKs can send them again later. Many devices can share an address, for example in a mobile network: if you have very many users, raise `PLAINSTATS_RATE_LIMIT`.
+- **Login:** after 10 wrong passwords, an address can try one more per minute. Until then, the right one is refused too. Restarting Plainstats resets this.
+
+IPv6 addresses count per /64 network. The addresses are only kept in memory. This does not stop an attack from very many addresses: for that, use the protection of your hosting provider or a CDN.
 
 ### Backups
 
@@ -85,14 +137,13 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 | `PLAINSTATS_PASSWORD` | | Password for the dashboard, required |
 | `PLAINSTATS_ADDRESS` | `127.0.0.1:8080` | Address and port to listen on |
 | `PLAINSTATS_DATABASE` | `plainstats.db` | Path of the SQLite file |
+| `PLAINSTATS_RATE_LIMIT` | `600` | Batches of events per minute that one address can send, `0` for no limit |
 
 ## Before you put it on the internet
 
-- Use HTTPS. Otherwise the password is sent unencrypted.
-- Use a long random password. Wrong ones are answered slowly, but can be tried without limit.
-- Limit the request rate of `/v3/` in the proxy. The protocol has no authentication, so everyone who knows the address and the keys of an app can send events. The keys are part of every released app.
-- Keep the `Host` header and set `X-Forwarded-Proto`, as Caddy does. Otherwise the dashboard may reject changes or show a wrong base URL.
-- Do not redirect `/v3/`: SDKs may lose events.
+- [Set up the proxy](#set-up-the-proxy) with HTTPS and the headers it needs.
+- Use a long random password. The [login is limited](#limits), but only per address.
+- The protocol has no authentication, so everyone who knows the address and the keys of an app can send events. The keys are part of every released app. The [limit per address](#limits) slows this down, but does not prevent it.
 
 ## Good to know
 
@@ -106,7 +157,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 - New installs are counted from the event `TelemetryDeck.Acquisition.newInstallDetected`. If you add an SDK to an app that is already released, existing users look new once.
 - Test events are never mixed into the overview: switch the mode to see them.
 - User identifiers are hashed again with a random salt. The salt is in the database: if you lose the file, returning users look new.
-- Plainstats does not store IP addresses, but your proxy may log them.
+- Plainstats does not store IP addresses. It only keeps them in memory for the [limits](#limits), but your proxy may log them.
 - Requests may be up to 32 MB. If your proxy has a lower limit, raise it. Larger ones are answered with status 413, for which SDKs may drop the events.
 
 ## Development

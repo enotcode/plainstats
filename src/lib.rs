@@ -12,6 +12,7 @@ pub mod events;
 pub mod health;
 pub mod icons;
 pub mod ingest;
+pub mod limit;
 pub mod login;
 pub mod overview;
 pub mod remember;
@@ -19,7 +20,10 @@ pub mod selection;
 pub mod volume;
 pub mod web;
 
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use axum::{
     Router,
@@ -32,6 +36,7 @@ use tower_http::cors::{Any, CorsLayer};
 
 pub use config::Config;
 use db::{Database, Snapshot};
+use limit::Limiter;
 use tokio::sync::Semaphore;
 
 /// A usual batch is around 200 KB. After a long time without a connection, the Kotlin SDK sends up to
@@ -51,6 +56,10 @@ const MAX_BATCHES: usize = 2;
 /// How many pages can read the database at the same time. The others wait.
 const MAX_READERS: usize = 4;
 
+/// How many wrong passwords one address may try at once, and how long until it may try one more.
+const MAX_WRONG_PASSWORDS: u32 = 10;
+const WRONG_PASSWORD_INTERVAL: Duration = Duration::from_secs(60);
+
 #[derive(Clone)]
 pub struct App {
     config: Arc<Config>,
@@ -60,6 +69,9 @@ pub struct App {
     /// With a permit for each byte.
     small_batches: Arc<Semaphore>,
     batches: Arc<Semaphore>,
+    /// Batches of events per address, or `None` without a limit.
+    ingest_limit: Option<Arc<Limiter>>,
+    login_limit: Arc<Limiter>,
     /// Held while an icon is fetched.
     icons: Arc<tokio::sync::Mutex<()>>,
     backups: Arc<Mutex<backups::Progress>>,
@@ -69,6 +81,10 @@ impl App {
     /// Opens the database, or creates it.
     pub fn new(config: Config) -> rusqlite::Result<Self> {
         let database = Database::open(&config.database)?;
+        let ingest_limit = (config.rate_limit > 0).then(|| {
+            let interval = Duration::from_secs(60) / config.rate_limit;
+            Arc::new(Limiter::new(config.rate_limit, interval))
+        });
         Ok(Self {
             config: Arc::new(config),
             database: Arc::new(Mutex::new(database)),
@@ -76,6 +92,8 @@ impl App {
             large_batches: Arc::new(Semaphore::new(MAX_LARGE_BATCHES)),
             small_batches: Arc::new(Semaphore::new(MAX_SMALL_BATCH_BYTES)),
             batches: Arc::new(Semaphore::new(MAX_BATCHES)),
+            ingest_limit,
+            login_limit: Arc::new(Limiter::new(MAX_WRONG_PASSWORDS, WRONG_PASSWORD_INTERVAL)),
             icons: Arc::default(),
             backups: Arc::default(),
         })
@@ -190,6 +208,7 @@ mod tests {
             database: path.to_str().unwrap().into(),
             user: "me".into(),
             password: "secret".into(),
+            rate_limit: 0,
         })
         .unwrap();
         let all = MAX_SMALL_BATCH_BYTES as u32;
@@ -221,6 +240,7 @@ mod tests {
             database: path.clone(),
             user: "me".into(),
             password: "secret".into(),
+            rate_limit: 0,
         })
         .unwrap();
 

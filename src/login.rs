@@ -6,7 +6,7 @@ use askama::Template;
 use axum::{
     Form,
     extract::{Query, Request, State},
-    http::{HeaderMap, Method, StatusCode, header},
+    http::{Extensions, HeaderMap, Method, StatusCode, header},
     middleware::Next,
     response::{AppendHeaders, IntoResponse, Redirect, Response},
 };
@@ -18,6 +18,7 @@ use tokio::{sync::Semaphore, time::sleep};
 use crate::{
     App, Config,
     db::DAY,
+    limit,
     web::{cookie, new_cookie, now, respond},
 };
 
@@ -25,6 +26,7 @@ const COOKIE: &str = "plainstats_session";
 const SESSION_DAYS: i64 = 30;
 
 /// Guessing the password is limited to a few attempts at a time, each with a delay if it is wrong.
+/// Each address can also only try a few wrong ones.
 static ATTEMPTS: Semaphore = Semaphore::const_new(4);
 const DELAY: Duration = Duration::from_millis(500);
 
@@ -35,6 +37,8 @@ struct LoginPage {
     /// The page to open after the login.
     next: String,
     is_wrong: bool,
+    /// Too many wrong passwords from this address.
+    is_blocked: bool,
 }
 
 #[derive(Deserialize, Default)]
@@ -85,10 +89,30 @@ pub async fn show(Query(parameters): Query<Parameters>) -> Response {
         user: String::new(),
         next: parameters.next,
         is_wrong: false,
+        is_blocked: false,
     }))
 }
 
-pub async fn log_in(State(app): State<App>, headers: HeaderMap, Form(form): Form<Login>) -> Response {
+pub async fn log_in(
+    State(app): State<App>,
+    headers: HeaderMap,
+    extensions: Extensions,
+    Form(form): Form<Login>,
+) -> Response {
+    // Counted before the check, so attempts that are sent at once count too.
+    let address = limit::client_address(&headers, &extensions);
+    if let Err(wait) = app.login_limit.take(address) {
+        let mut response = respond(Ok(LoginPage {
+            user: form.user,
+            next: form.next,
+            is_wrong: false,
+            is_blocked: true,
+        }));
+        *response.status_mut() = StatusCode::TOO_MANY_REQUESTS;
+        let wait = limit::seconds(wait).parse().expect("digits are a valid header");
+        response.headers_mut().insert(header::RETRY_AFTER, wait);
+        return response;
+    }
     let _attempt = ATTEMPTS.acquire().await.expect("the semaphore is never closed");
     // Both are always compared, so the time does not reveal which one is wrong.
     if !(is_equal(&form.user, &app.config.user) & is_equal(&form.password, &app.config.password)) {
@@ -97,10 +121,13 @@ pub async fn log_in(State(app): State<App>, headers: HeaderMap, Form(form): Form
             user: form.user,
             next: form.next,
             is_wrong: true,
+            is_blocked: false,
         }));
         *response.status_mut() = StatusCode::UNPROCESSABLE_ENTITY;
         return response;
     }
+    // Only wrong passwords count.
+    app.login_limit.give_back(address);
 
     let mut bytes = [0; 32];
     getrandom::fill(&mut bytes).expect("the system provides random numbers");

@@ -8,7 +8,7 @@ use axum::{
 };
 use tokio::time::timeout;
 
-use crate::{App, blocking_result, event};
+use crate::{App, blocking_result, event, limit};
 
 /// Larger batches are rare, so only a few are received at once.
 const LARGE_BYTES: u32 = 1024 * 1024;
@@ -25,6 +25,13 @@ pub async fn events(State(app): State<App>, Path(namespace): Path<String>, reque
     // The ID of an app is unique. Its namespace may have changed since the version that sends this was released.
     if !event::is_valid_namespace(&namespace) {
         return (StatusCode::NOT_FOUND, format!("invalid namespace '{namespace}'")).into_response();
+    }
+    if let Some(limiter) = &app.ingest_limit {
+        let address = limit::client_address(request.headers(), request.extensions());
+        if let Err(wait) = limiter.take(address) {
+            // The same status as when the server is busy: for 429, SDKs may drop the events.
+            return try_later(limit::seconds(wait));
+        }
     }
     let (place, receive_timeout) = match small_size(request.headers()) {
         Some(bytes) => {
@@ -89,9 +96,13 @@ fn failed(error: &str) -> Response {
 
 /// SDKs keep the events and send them again.
 fn try_again() -> Response {
+    try_later("5".into())
+}
+
+fn try_later(seconds: String) -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
-        [(header::RETRY_AFTER, "5")],
+        [(header::RETRY_AFTER, seconds)],
         "try again later",
     )
         .into_response()

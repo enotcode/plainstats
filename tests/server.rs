@@ -1,8 +1,12 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::{
+    net::SocketAddr,
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use axum::{
     Router,
     body::{Body, to_bytes},
+    extract::ConnectInfo,
     http::{Method, Request, StatusCode, header},
 };
 use plainstats::{
@@ -20,6 +24,7 @@ fn config(database: &str, password: &str) -> Config {
         database: database.into(),
         user: "me".into(),
         password: password.into(),
+        rate_limit: 600,
     }
 }
 
@@ -1329,4 +1334,70 @@ fn existing_database_keeps_event_sequence_after_reopening() {
     let mut database = Database::open(&path).unwrap();
     database.insert(&batch("Third")).unwrap();
     assert_eq!(db::read(&path, |snapshot| snapshot.newest_id()).unwrap(), 3);
+}
+
+/// As through a proxy on the same server.
+fn from_address(mut request: Request<Body>, address: &str) -> Request<Body> {
+    let proxy: SocketAddr = "127.0.0.1:1234".parse().unwrap();
+    request.extensions_mut().insert(ConnectInfo(proxy));
+    request
+        .headers_mut()
+        .insert("x-forwarded-for", address.parse().unwrap());
+    request
+}
+
+#[tokio::test]
+async fn events_are_limited_per_address() {
+    let status = async |server: &Router, address| {
+        let request = Request::post("/v3/com.example/").body(Body::from("[]")).unwrap();
+        let response = server.clone().oneshot(from_address(request, address)).await.unwrap();
+        let has_wait = response.headers().contains_key(header::RETRY_AFTER);
+        assert_eq!(has_wait, response.status() != StatusCode::OK);
+        response.status()
+    };
+    let with_limit = |rate_limit| {
+        let config = Config {
+            rate_limit,
+            ..config(&new_database(), "secret")
+        };
+        router(App::new(config).unwrap())
+    };
+    let server = with_limit(2);
+    assert_eq!(status(&server, "1.1.1.1").await, StatusCode::OK);
+    assert_eq!(status(&server, "1.1.1.1").await, StatusCode::OK);
+    assert_eq!(status(&server, "1.1.1.1").await, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(
+        status(&server, "9.9.9.9, 1.1.1.1").await,
+        StatusCode::SERVICE_UNAVAILABLE
+    );
+    assert_eq!(status(&server, "2.2.2.2").await, StatusCode::OK);
+
+    let unlimited = with_limit(0);
+    for _ in 0..5 {
+        assert_eq!(status(&unlimited, "1.1.1.1").await, StatusCode::OK);
+    }
+}
+
+#[tokio::test]
+async fn wrong_passwords_are_limited_per_address() {
+    let server = server();
+    let attempt = async |password: &str, address| {
+        let request = Request::post("/login")
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("sec-fetch-site", "same-origin")
+            .body(Body::from(format!("user=me&password={password}")))
+            .unwrap();
+        send(&server, from_address(request, address)).await
+    };
+    for _ in 0..20 {
+        let (status, _) = attempt("secret", "1.1.1.1").await;
+        assert_eq!(status, StatusCode::SEE_OTHER, "right ones do not count");
+    }
+    for _ in 0..10 {
+        assert_eq!(attempt("wrong", "1.1.1.1").await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    let (status, page) = attempt("secret", "1.1.1.1").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    assert!(page.contains("Too many wrong attempts"));
+    assert_eq!(attempt("secret", "2.2.2.2").await.0, StatusCode::SEE_OTHER);
 }

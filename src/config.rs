@@ -5,6 +5,8 @@ pub struct Config {
     pub database: String,
     pub user: String,
     pub password: String,
+    /// How many batches of events one address may send per minute, or 0 for any number.
+    pub rate_limit: u32,
 }
 
 /// Set in the Docker image.
@@ -27,11 +29,15 @@ impl Config {
                 .or_else(|| file.get(name).cloned())
                 .unwrap_or_else(|| default.to_owned())
         };
+        let rate_limit = get("PLAINSTATS_RATE_LIMIT", "600")
+            .parse()
+            .map_err(|_| "PLAINSTATS_RATE_LIMIT must be a whole number, or 0 for no limit")?;
         let config = Self {
             address: get("PLAINSTATS_ADDRESS", "127.0.0.1:8080"),
             database: get("PLAINSTATS_DATABASE", "plainstats.db"),
             user: get("PLAINSTATS_USER", "admin"),
             password: get("PLAINSTATS_PASSWORD", ""),
+            rate_limit,
         };
         if config.user.is_empty() || config.password.is_empty() {
             return Err("set PLAINSTATS_USER and PLAINSTATS_PASSWORD in the file .env, see .env.example".into());

@@ -2,6 +2,13 @@
 
 What is new for those who use Plainstats, the newest version first. The format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [Unreleased]
+
+### Added
+
+- Limits per address: 600 batches of events per minute, which you can change with `PLAINSTATS_RATE_LIMIT`, and 10 wrong passwords at the login, then one per minute. If you use your own proxy, check that it sends `X-Forwarded-For`: otherwise all devices share the limits.
+- The README explains how to set up a proxy, with an example for nginx.
+
 ## [0.2.0]
 
 ### Added

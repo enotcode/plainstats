@@ -9,6 +9,7 @@ services:
     environment:
       PLAINSTATS_USER: ${PLAINSTATS_USER:-admin}
       PLAINSTATS_PASSWORD: ${PLAINSTATS_PASSWORD:?set it in the file .env}
+      PLAINSTATS_RATE_LIMIT: ${PLAINSTATS_RATE_LIMIT:-600}
     volumes:
       - data:/data
     expose:
