@@ -26,6 +26,18 @@
           <svg class="hidden size-5 fill-none stroke-current in-data-[theme=light]:block" viewBox="0 0 24 24" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
         </button>
         {% block account %}
+        <button type="button" class="icon" popovertarget="about" aria-label="About Plainstats" title="About Plainstats">
+          <svg class="size-5 fill-none stroke-current" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></svg>
+        </button>
+        <div class="dialog" id="about" popover role="dialog" aria-labelledby="about-title">
+          <h2 class="text-xl font-semibold tracking-tight" id="about-title">Plainstats</h2>
+          <p class="mt-1 text-sm text-muted">Version {{ env!("CARGO_PKG_VERSION") }}</p>
+          <p class="mt-5">{{ env!("CARGO_PKG_DESCRIPTION") }}.</p>
+          <div class="mt-6 flex items-center justify-between gap-3">
+            <a class="link" href="{{ env!("CARGO_PKG_REPOSITORY") }}" target="_blank" rel="noreferrer">GitHub</a>
+            <button type="button" class="button-quiet -mr-4" popovertarget="about" popovertargetaction="hide">Close</button>
+          </div>
+        </div>
         <form method="post" action="/logout">
           <button class="icon" aria-label="Log out" title="Log out">
             <svg class="size-5 fill-none stroke-current" viewBox="0 0 24 24" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 4H5v16h5M10 12h10M16 8l4 4-4 4"/></svg>

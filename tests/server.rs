@@ -374,6 +374,21 @@ async fn dashboard_needs_a_login() {
 }
 
 #[tokio::test]
+async fn about_shows_the_version_after_the_login() {
+    let server = server();
+    let version = concat!("Version ", env!("CARGO_PKG_VERSION"));
+    let page = open(&server, "/apps").await;
+    assert!(page.contains(version));
+    assert!(page.contains(r#"href="https://github.com/enotcode/plainstats""#));
+
+    // Strangers do not need to know which version is running.
+    let request = Request::get("/login").body(Body::empty()).unwrap();
+    let (status, login) = send(&server, request).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!login.contains(version));
+}
+
+#[tokio::test]
 async fn assets_get_a_new_address_with_every_version() {
     let server = server();
     let get = async |path: &str| {
