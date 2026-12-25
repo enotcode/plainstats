@@ -57,6 +57,9 @@ const MAX_BATCHES: usize = 2;
 /// How many pages can read the database at the same time. The others wait.
 const MAX_READERS: usize = 4;
 
+/// How many of them can be slow, so there is always room for the other pages.
+const MAX_SLOW_READERS: usize = 2;
+
 /// How many wrong passwords one address may try at once, and how long until it may try one more.
 const MAX_WRONG_PASSWORDS: u32 = 10;
 const WRONG_PASSWORD_INTERVAL: Duration = Duration::from_secs(60);
@@ -66,6 +69,7 @@ pub struct App {
     config: Arc<Config>,
     database: Arc<Mutex<Database>>,
     readers: Arc<Semaphore>,
+    slow_readers: Arc<Semaphore>,
     large_batches: Arc<Semaphore>,
     /// With a permit for each byte.
     small_batches: Arc<Semaphore>,
@@ -90,6 +94,7 @@ impl App {
             config: Arc::new(config),
             database: Arc::new(Mutex::new(database)),
             readers: Arc::new(Semaphore::new(MAX_READERS)),
+            slow_readers: Arc::new(Semaphore::new(MAX_SLOW_READERS)),
             large_batches: Arc::new(Semaphore::new(MAX_LARGE_BATCHES)),
             small_batches: Arc::new(Semaphore::new(MAX_SMALL_BATCH_BYTES)),
             batches: Arc::new(Semaphore::new(MAX_BATCHES)),
@@ -112,6 +117,20 @@ impl App {
             // Held until the query ends, even if the browser does not wait for it.
             let _permit = permit;
             db::read(&config.database, run)
+        })
+        .await
+    }
+
+    /// The same for queries that can take seconds. If the browser leaves the page while they wait, they never start.
+    async fn read_slowly<T: Send + 'static>(
+        &self,
+        run: impl FnOnce(&Snapshot) -> rusqlite::Result<T> + Send + 'static,
+    ) -> Result<T, String> {
+        let permit = self.slow_readers.clone().acquire_owned().await;
+        let permit = permit.map_err(|error| error.to_string())?;
+        self.read(move |database| {
+            let _permit = permit;
+            run(database)
         })
         .await
     }
@@ -238,6 +257,59 @@ mod tests {
         for suffix in ["", "-wal", "-shm"] {
             let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
         }
+    }
+
+    #[tokio::test]
+    async fn slow_queries_leave_room_for_other_pages() {
+        let path = std::env::temp_dir().join(format!("plainstats-room-{}.db", std::process::id()));
+        let path = path.to_str().unwrap().to_owned();
+        let app = App::new(Config {
+            address: String::new(),
+            database: path.clone(),
+            user: "me".into(),
+            password: "secret".into(),
+            rate_limit: 0,
+        })
+        .unwrap();
+
+        let (started, mut is_started) = tokio::sync::mpsc::unbounded_channel();
+        let mut finish = Vec::new();
+        let mut tasks = Vec::new();
+        // As if someone switches the period again and again.
+        for _ in 0..MAX_READERS * 2 {
+            let (sender, is_finished) = mpsc::channel::<()>();
+            finish.push(sender);
+            let (app, started) = (app.clone(), started.clone());
+            tasks.push(tokio::spawn(async move {
+                app.read_slowly(move |_| {
+                    started.send(()).unwrap();
+                    let _ = is_finished.recv();
+                    Ok(())
+                })
+                .await
+            }));
+        }
+        for _ in 0..MAX_SLOW_READERS {
+            is_started.recv().await.unwrap();
+        }
+        let other = app.read(|database| Ok(database.apps()?.len()));
+        let other = tokio::time::timeout(Duration::from_secs(10), other).await;
+
+        // The browser has left all these pages.
+        tasks.iter().for_each(|task| task.abort());
+        for task in tasks {
+            let _ = task.await;
+        }
+        drop(finish);
+        let next = tokio::time::timeout(Duration::from_secs(10), app.read_slowly(|_| Ok(()))).await;
+        let has_started_more = is_started.try_recv().is_ok();
+        drop(app);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{path}{suffix}"));
+        }
+        assert_eq!(other, Ok(Ok(0)), "other pages do not wait");
+        assert_eq!(next, Ok(Ok(())), "their places are free again");
+        assert!(!has_started_more, "those that waited never start");
     }
 
     #[tokio::test]

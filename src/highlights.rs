@@ -50,7 +50,7 @@ pub async fn show(State(app): State<App>, Query(parameters): Query<Parameters>) 
     let selection = Selection::new(parameters);
     let selected = selection.clone();
     let result = app
-        .read(move |database| {
+        .read_slowly(move |database| {
             let range = selected.range(&database.apps()?);
             Ok((
                 database.totals(&range)?.users,
