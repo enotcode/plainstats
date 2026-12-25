@@ -246,6 +246,13 @@ impl Database {
         connection.pragma_update(None, "synchronous", "FULL")?;
         // A restore writes the whole database there. Otherwise, the file would stay that large.
         connection.pragma_update(None, "journal_size_limit", MAX_KEPT_WAL_BYTES)?;
+        // Nothing else shows why the server does not answer yet.
+        let update = lacks_indexes(&connection)?.then(Instant::now);
+        if update.is_some() {
+            eprintln!(
+                "Updating the database {path} for this version. With many events, this can take minutes: do not stop it"
+            );
+        }
         connection.execute_batch(SCHEMA)?;
         // Has everything that the overview counts, so SQLite does not read the much larger table.
         // The old index is deleted last: this can take a while, and may be interrupted.
@@ -254,6 +261,9 @@ impl Database {
                 (app_id, is_test, received_at, name, user, session, {VERSION}, {PLATFORM}, {SYSTEM}, {MODEL});
              DROP INDEX IF EXISTS events_for_counts;"
         ))?;
+        if let Some(started) = update {
+            eprintln!("The database is updated, after {} seconds", started.elapsed().as_secs());
+        }
 
         let mut bytes = [0; 32];
         getrandom::fill(&mut bytes).expect("the system provides random numbers");
@@ -493,6 +503,21 @@ pub fn read<T>(path: &str, run: impl FnOnce(&Snapshot) -> rusqlite::Result<T>) -
     let mut connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     let transaction = connection.transaction()?;
     run(&Snapshot { transaction })
+}
+
+/// Whether there are events, but not all of their indexes. Creating those is the slow part of an update.
+fn lacks_indexes(connection: &Connection) -> rusqlite::Result<bool> {
+    let (tables, indexes): (i64, i64) = connection.query_row(
+        "SELECT count(*) FILTER (WHERE type = 'table' AND name = 'events'),
+            count(*) FILTER (WHERE type = 'index' AND name IN ('events_for_live', 'events_for_overview'))
+         FROM sqlite_schema",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?)),
+    )?;
+    if tables == 0 || indexes == 2 {
+        return Ok(false);
+    }
+    connection.query_row("SELECT EXISTS (SELECT 1 FROM events)", [], |row| row.get(0))
 }
 
 /// Saves a copy and checks it, while the server can keep writing. An earlier copy at the target is replaced once the new one is complete.
@@ -990,5 +1015,28 @@ fn system_name(platform: Option<String>, system: Option<String>) -> Option<Strin
             Some(format!("{platform} {system}"))
         }
         _ => Some(system),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_old_databases_with_events_lack_indexes() {
+        let connection = Connection::open_in_memory().unwrap();
+        assert!(!lacks_indexes(&connection).unwrap(), "new");
+        connection.execute_batch(include_str!("../tests/v0.1.0.sql")).unwrap();
+        assert!(lacks_indexes(&connection).unwrap(), "of the first release");
+        connection.execute_batch(SCHEMA).unwrap();
+        assert!(lacks_indexes(&connection).unwrap(), "interrupted between the indexes");
+        connection
+            .execute_batch("CREATE INDEX events_for_overview ON events (app_id)")
+            .unwrap();
+        assert!(!lacks_indexes(&connection).unwrap(), "updated");
+        connection
+            .execute_batch("DROP INDEX events_for_overview; DELETE FROM events")
+            .unwrap();
+        assert!(!lacks_indexes(&connection).unwrap(), "without events");
     }
 }
