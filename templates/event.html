@@ -7,6 +7,7 @@
   <script src="{{ crate::assets::url("uplot.js") }}" defer></script>
   <script src="{{ crate::assets::url("overview.js") }}" defer></script>
   <script src="{{ crate::assets::url("event.js") }}" defer></script>
+  <script src="{{ crate::assets::url("counting.js") }}" defer></script>
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}" aria-current="page">Events</a>

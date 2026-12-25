@@ -10,6 +10,7 @@ pub mod event;
 pub mod event_page;
 pub mod events;
 pub mod health;
+pub mod highlights;
 pub mod icons;
 pub mod ingest;
 pub mod limit;
@@ -165,6 +166,7 @@ pub fn router(app: App) -> Router {
 
     let dashboard = filtered
         .route("/breakdown", get(event_page::breakdown))
+        .route("/highlights", get(highlights::show))
         .route("/rows", get(web::rows))
         .route("/apps", get(apps::list).post(apps::create))
         .route("/apps/check", get(app_form::check))

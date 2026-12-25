@@ -911,6 +911,108 @@ async fn numbers_can_be_listed_in_their_order() {
     assert!(!text.contains("aria-label=\"Order\""));
 }
 
+/// The title and the rows of each block below the charts: value, users and share.
+fn highlights(html: &str) -> Vec<(&str, Vec<Vec<&str>>)> {
+    html.split(" data-block=\"")
+        .skip(1)
+        .map(|block| (block.split_once('"').unwrap().0, broken_down(block)))
+        .collect()
+}
+
+#[tokio::test]
+async fn overview_highlights_what_users_have_in_common() {
+    let server = server();
+    let with = |user: &str, version: &str, platform: &str, system: Value| {
+        let mut event = played(user, "S", Duration::ZERO);
+        event["TelemetryDeck.AppInfo.version"] = json!(version);
+        event["TelemetryDeck.Device.platform"] = json!(platform);
+        event["TelemetryDeck.Device.systemMajorVersion"] = system;
+        event
+    };
+    let mut sdk = with("carl", "1.1", "Android", json!("16"));
+    sdk["type"] = json!("TelemetryDeck.Session.started");
+    let mut other_app = with("eve", "9.9", "Windows", json!("Windows 11"));
+    other_app["appID"] = json!("other");
+    let mut old = with("eve", "0.1", "iOS", json!("iOS 12"));
+    old["receivedAt"] = played("eve", "S", Duration::days(40))["receivedAt"].clone();
+    let mut test = with("eve", "2.0-test", "iOS", json!("iOS 26"));
+    test["isTestMode"] = json!("true");
+    let batch = json!([
+        // Updated, so this user has both versions.
+        with("anna", "1.0", "iOS", json!("iOS 26")),
+        with("anna", "1.1", "iOS", json!("iOS 26")),
+        with("anna", "1.1", "iOS", json!("iOS 26")),
+        with("ben", "1.1", "Android", json!(16)),
+        sdk,
+        with("dora", "", "Web", Value::Null),
+        other_app,
+        old,
+        test,
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+
+    let page = open(&server, "/highlights?app=ABC").await;
+    let expected = [
+        (
+            "App versions",
+            vec![vec!["1.1", "3", "75.0%"], vec!["1.0", "1", "25.0%"]],
+        ),
+        (
+            "Platforms",
+            vec![
+                vec!["Android 16", "2", "50.0%"],
+                vec!["Web", "1", "25.0%"],
+                vec!["iOS 26", "1", "25.0%"],
+            ],
+        ),
+    ];
+    // No model was sent, so there is no block for the devices.
+    let blocks = highlights(&page);
+    assert_eq!(blocks[..2], expected);
+    assert_eq!(blocks.len(), 3);
+    assert_eq!(blocks[2].0, "Popular events");
+    assert_eq!(blocks[2].1.len(), 1, "without those of the SDK");
+    assert!(blocks[2].1[0][0].ends_with(">Level.done"), "{:?}", blocks[2].1);
+    assert_eq!(blocks[2].1[0][1..], ["3", "75.0%"]);
+    assert!(page.contains("href=\"/event?name=Level.done&amp;app=ABC&amp;mode=production&amp;days=30\""));
+
+    let test = open(&server, "/highlights?app=ABC&mode=test").await;
+    assert_eq!(highlights(&test)[0].1, [["2.0-test", "1", "100.0%"]]);
+    let year = open(&server, "/highlights?app=ABC&days=365").await;
+    assert_eq!(highlights(&year)[0].1.len(), 3);
+    let overview = open(&server, "/?app=ABC").await;
+    assert!(overview.contains("hx-get=\"/highlights?app=ABC&amp;mode=production&amp;days=30\""));
+}
+
+#[tokio::test]
+async fn highlights_list_five_values_by_users() {
+    let server = server();
+    let mut batch = Vec::new();
+    for number in 1..=7 {
+        for user in 0..number {
+            let mut event = played(&format!("user{user}"), "S", Duration::ZERO);
+            event["type"] = json!(format!("TelemetryDeck.Event{number}"));
+            event["TelemetryDeck.Device.modelName"] = json!(format!("<{number}>"));
+            batch.push(event);
+        }
+    }
+    // Sent often, but by one user.
+    batch.extend((0..20).map(|number| {
+        let mut event = played("user0", &format!("{number}"), Duration::ZERO);
+        event["type"] = json!("TelemetryDeck.Often");
+        event
+    }));
+    ingest(&server, "/v3/com.example/", &json!(batch)).await;
+    let page = open(&server, "/highlights").await;
+    let blocks = highlights(&page);
+    let users = |rows: &Vec<Vec<&str>>| rows.iter().map(|row| row[1].to_owned()).collect::<Vec<_>>();
+    assert_eq!(blocks[0].0, "Devices");
+    assert_eq!(blocks[0].1[0], ["&#60;7&#62;", "7", "100.0%"]);
+    assert_eq!(users(&blocks[0].1), ["7", "6", "5", "4", "3"]);
+    // There are only events of the SDK.
+    assert_eq!(users(&blocks[1].1), ["7", "6", "5", "4", "3"]);
+}
+
 #[tokio::test]
 async fn live_events_with_one_name() {
     let server = server();

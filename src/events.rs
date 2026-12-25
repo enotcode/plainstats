@@ -118,7 +118,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
     }))
 }
 
-fn is_from_sdk(event: &EventCounts) -> bool {
+pub fn is_from_sdk(event: &EventCounts) -> bool {
     event.name.as_deref().is_some_and(|name| name.starts_with(SDK_PREFIX))
 }
 

@@ -161,6 +161,17 @@ pub struct ValueCounts {
     pub users: i64,
 }
 
+/// The values that most users have, each with the number of its users.
+#[derive(Default)]
+pub struct TopValues {
+    /// Of the app.
+    pub versions: Vec<(String, i64)>,
+    /// Platforms with the major version of the system, if it is known.
+    pub systems: Vec<(String, i64)>,
+    /// Of the devices.
+    pub models: Vec<(String, i64)>,
+}
+
 /// The number that an event can have besides its parameters.
 pub struct NumberSummary {
     pub average: f64,
@@ -668,6 +679,44 @@ impl Snapshot<'_> {
             });
         }
         Ok(breakdown)
+    }
+
+    /// At most `limit` of each kind. Reads the parameters of every event, but only once for all kinds.
+    pub fn top_values(&self, range: &Range, limit: usize) -> rusqlite::Result<TopValues> {
+        let mut query = self.transaction.prepare_cached(&format!(
+            "WITH seen AS MATERIALIZED (
+                SELECT DISTINCT user,
+                    CAST(json_extract(parameters, '$.\"TelemetryDeck.AppInfo.version\"') AS TEXT) AS version,
+                    CAST(json_extract(parameters, '$.\"TelemetryDeck.Device.platform\"') AS TEXT) AS platform,
+                    CAST(json_extract(parameters, '$.\"TelemetryDeck.Device.systemMajorVersion\"') AS TEXT) AS system,
+                    CAST(json_extract(parameters, '$.\"TelemetryDeck.Device.modelName\"') AS TEXT) AS model
+                FROM events WHERE {IN_RANGE}
+             ), kinds AS (
+                SELECT 0 AS kind, user, version AS text FROM seen
+                UNION ALL
+                -- Some SDKs send 'iOS 26', the one for Kotlin only '16'.
+                SELECT 1, user, CASE WHEN ifnull(system, '') = '' THEN platform
+                    WHEN system GLOB '[0-9]*' AND platform <> '' THEN platform || ' ' || system
+                    ELSE system END FROM seen
+                UNION ALL
+                SELECT 2, user, model FROM seen
+             )
+             SELECT kind, text, count(DISTINCT user) AS users FROM kinds WHERE text <> ''
+             GROUP BY kind, text ORDER BY users DESC, text"
+        ))?;
+        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
+        let mut top = TopValues::default();
+        while let Some(row) = rows.next()? {
+            let values = match row.get(0)? {
+                0 => &mut top.versions,
+                1 => &mut top.systems,
+                _ => &mut top.models,
+            };
+            if values.len() < limit {
+                values.push((row.get(1)?, row.get(2)?));
+            }
+        }
+        Ok(top)
     }
 
     fn count(&self, range: &Range, group: &str) -> rusqlite::Result<Vec<(i64, Counts)>> {

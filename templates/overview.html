@@ -2,9 +2,12 @@
 {% import "empty.html" as empty %}
 {% import "icon.html" as icon %}
 {% block title %}Overview{% endblock %}
-{% block head %}<script src="{{ crate::assets::url("filters.js") }}" defer></script>
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
+  <script src="{{ crate::assets::url("filters.js") }}" defer></script>
   <script src="{{ crate::assets::url("uplot.js") }}" defer></script>
-  <script src="{{ crate::assets::url("overview.js") }}" defer></script>{% endblock %}
+  <script src="{{ crate::assets::url("overview.js") }}" defer></script>
+  <script src="{{ crate::assets::url("counting.js") }}" defer></script>
+  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/" aria-current="page">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Events</a>
           <a class="nav" href="/live?app={{ app|urlencode }}">Live</a>
@@ -34,6 +37,9 @@
       {% endfor %}
     </div>
     {% include "days.html" %}
+    <section id="highlights" class="mt-14" hx-get="/highlights?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}" hx-trigger="load" hx-swap="outerHTML">
+      <p class="text-muted" role="status" data-status>Counting versions, platforms, devices and events…</p>
+    </section>
     {% endif %}
     {% endif %}
 {% endblock %}
