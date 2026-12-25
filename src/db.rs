@@ -3,10 +3,15 @@ use std::{
     error::Error,
     fs,
     path::Path,
-    time::{SystemTime, UNIX_EPOCH},
+    thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Row, Transaction, params};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Row, Transaction, TransactionBehavior,
+    backup::{Backup, StepResult},
+    params,
+};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
@@ -17,6 +22,9 @@ const NEW_INSTALL: &str = "TelemetryDeck.Acquisition.newInstallDetected";
 
 /// In milliseconds.
 pub const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// How long to wait for another process that is writing before a restore gives up.
+const RESTORE_PATIENCE: Duration = Duration::from_secs(10);
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS settings (
@@ -73,12 +81,20 @@ const SCHEMA: &str = "
 /// The connection that writes. Its queries have to be short: everything that is stored waits for them.
 pub struct Database {
     connection: Connection,
-    salt: String,
 }
 
 /// A view of the database that does not change while it is used, and does not block writing.
 pub struct Snapshot<'connection> {
     transaction: Transaction<'connection>,
+}
+
+/// What a copy of the database has in it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Contents {
+    pub apps: i64,
+    pub events: i64,
+    /// When the last event arrived, in milliseconds since 1970.
+    pub last_event: Option<i64>,
 }
 
 /// What can be changed about an app.
@@ -208,20 +224,13 @@ impl Database {
         connection.pragma_update(None, "synchronous", "FULL")?;
         connection.execute_batch(SCHEMA)?;
 
-        let stored = connection
-            .query_row("SELECT value FROM settings WHERE key = 'salt'", [], |row| row.get(0))
-            .optional()?;
-        let salt = match stored {
-            Some(salt) => salt,
-            None => {
-                let mut bytes = [0; 32];
-                getrandom::fill(&mut bytes).expect("the system provides random numbers");
-                let salt = hex::encode(bytes);
-                connection.execute("INSERT INTO settings (key, value) VALUES ('salt', ?1)", [&salt])?;
-                salt
-            }
-        };
-        Ok(Self { connection, salt })
+        let mut bytes = [0; 32];
+        getrandom::fill(&mut bytes).expect("the system provides random numbers");
+        connection.execute(
+            "INSERT INTO settings (key, value) VALUES ('salt', ?1) ON CONFLICT (key) DO NOTHING",
+            [hex::encode(bytes)],
+        )?;
+        Ok(Self { connection })
     }
 
     /// Stores all events or none. Events that are already stored are skipped.
@@ -229,18 +238,21 @@ impl Database {
         let stored_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_millis() as i64);
-        let transaction = self.connection.transaction()?;
+        let transaction = self
+            .connection
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
         {
+            // Not remembered: another process may have restored a backup, which has its own salt.
+            let salt: String = transaction
+                .prepare_cached("SELECT value FROM settings WHERE key = 'salt'")?
+                .query_row([], |row| row.get(0))?;
             let mut insert = transaction.prepare_cached(
                 "INSERT INTO events (id, fingerprint, app_id, user, session, name, received_at, stored_at, is_test, value, parameters)
                  VALUES ((SELECT id + 1 FROM event_sequence), ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10) ON CONFLICT (fingerprint) DO NOTHING",
             )?;
             for event in events {
                 // Hashed again, so the database cannot be matched against identifiers from elsewhere.
-                let user = Sha256::new()
-                    .chain_update(&event.user)
-                    .chain_update(&self.salt)
-                    .finalize();
+                let user = Sha256::new().chain_update(&event.user).chain_update(&salt).finalize();
                 insert.execute(params![
                     &event.fingerprint[..],
                     event.app_id,
@@ -333,6 +345,31 @@ impl Database {
         Ok(deleted > 0)
     }
 
+    /// Replaces everything with the content of another database, or nothing if that fails.
+    /// Others can keep reading, also in other processes.
+    pub fn replace_with(&mut self, path: &str) -> rusqlite::Result<()> {
+        let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let started = Instant::now();
+        {
+            let backup = Backup::new(&source, &mut self.connection)?;
+            // All pages at once are one transaction.
+            while backup.step(-1)? != StepResult::Done {
+                if started.elapsed() > RESTORE_PATIENCE {
+                    return Err(rusqlite::Error::SqliteFailure(
+                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                        Some("the database is in use".into()),
+                    ));
+                }
+                thread::sleep(Duration::from_millis(50));
+            }
+        }
+        // Now as large as the database. If a page is being read, SQLite uses the space again later.
+        let _ = self
+            .connection
+            .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
+        Ok(())
+    }
+
     /// An app of the events that is not registered.
     pub fn unknown_app(&self, events: &[Event]) -> rusqlite::Result<Option<String>> {
         let ids: HashSet<&str> = events.iter().map(|event| event.app_id.as_str()).collect();
@@ -355,7 +392,7 @@ pub fn read<T>(path: &str, run: impl FnOnce(&Snapshot) -> rusqlite::Result<T>) -
     run(&Snapshot { transaction })
 }
 
-/// Saves a copy, while the server can keep writing. An earlier copy at the target is replaced once the new one is complete.
+/// Saves a copy and checks it, while the server can keep writing. An earlier copy at the target is replaced once the new one is complete.
 pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
     let source = fs::canonicalize(path).map_err(|error| format!("{path}: {error}"))?;
     let place = Path::new(target);
@@ -376,7 +413,9 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
     if fs::exists(&unfinished)? {
         fs::remove_file(&unfinished)?;
     }
-    let result = copy(path, &unfinished).and_then(|()| Ok(fs::rename(&unfinished, target)?));
+    let result = copy(path, &unfinished)
+        .and_then(|()| Ok(check(&unfinished)?))
+        .and_then(|_| Ok(fs::rename(&unfinished, target)?));
     if result.is_err() {
         let _ = fs::remove_file(&unfinished);
     }
@@ -387,6 +426,67 @@ fn copy(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     connection.execute("VACUUM INTO ?1", [target])?;
     fs::File::open(target)?.sync_all()?;
+    Ok(())
+}
+
+/// What is in a copy of the database, without looking for damage. Fails if it is from another program.
+pub fn contents(path: &str) -> Result<Contents, String> {
+    let read = |connection: &Connection| {
+        let tables: i64 = connection.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND name IN ('settings', 'apps', 'events')",
+            [],
+            |row| row.get(0),
+        )?;
+        if tables < 3 {
+            return Ok(None);
+        }
+        let contents = connection.query_row(
+            "SELECT (SELECT count(*) FROM apps), (SELECT count(*) FROM events),
+                (SELECT stored_at FROM events ORDER BY id DESC LIMIT 1)",
+            [],
+            |row| {
+                Ok(Contents {
+                    apps: row.get(0)?,
+                    events: row.get(1)?,
+                    last_event: row.get(2)?,
+                })
+            },
+        )?;
+        Ok(Some(contents))
+    };
+    Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|connection| read(&connection))
+        .map_err(|error: rusqlite::Error| format!("it cannot be read: {error}"))?
+        .ok_or_else(|| "it is not a database of Plainstats".into())
+}
+
+/// Reads a whole copy of the database to find damage. Returns what is in it.
+pub fn check(path: &str) -> Result<Contents, String> {
+    let contents = contents(path)?;
+    let result: String = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .and_then(|connection| connection.query_row("PRAGMA integrity_check(1)", [], |row| row.get(0)))
+        .map_err(|error| format!("it is damaged: {error}"))?;
+    if result != "ok" {
+        return Err(format!("it is damaged: {result}"));
+    }
+    Ok(contents)
+}
+
+/// Makes a copy of a backup that is ready to replace the database: updated to this version, and with the
+/// logins of now. Otherwise, those that were ended since the backup would be valid again.
+pub fn prepare_restore(backup: &str, target: &str, database: &str) -> Result<(), Box<dyn Error>> {
+    copy(backup, target)?;
+    let prepared = Database::open(target)?.connection;
+    prepared.execute("ATTACH ?1 AS current", [database])?;
+    prepared.execute_batch(
+        "BEGIN;
+         DELETE FROM main.sessions;
+         INSERT INTO main.sessions (hash, expires_at) SELECT hash, expires_at FROM current.sessions;
+         COMMIT;
+         DETACH current;",
+    )?;
+    // Everything in one file.
+    prepared.pragma_update(None, "journal_mode", "DELETE")?;
     Ok(())
 }
 

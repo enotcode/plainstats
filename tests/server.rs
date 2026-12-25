@@ -10,7 +10,7 @@ use axum::{
     http::{Method, Request, StatusCode, header},
 };
 use plainstats::{
-    App, Config,
+    App, Config, backups,
     db::{self, AppDetails, Database},
     router,
 };
@@ -1416,6 +1416,226 @@ fn backup_has_everything_that_is_stored() {
     assert!(db::back_up(&path, "/does/not/exist.db").is_err());
     assert!(db::back_up("missing.db", &copy).is_err());
     assert_eq!((stored(&path), stored(&copy)), (2, 2), "nothing is lost by a mistake");
+}
+
+/// The path of a database in a directory of its own, because the backups are next to it.
+fn new_place() -> String {
+    let directory = format!("{}.directory", new_database());
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    format!("{directory}/plainstats.db")
+}
+
+fn batch(name: &str) -> Vec<plainstats::event::Event> {
+    plainstats::event::parse_batch(json!([event(name)]).to_string().as_bytes()).unwrap()
+}
+
+/// How many events the app ABC has.
+fn stored(path: &str) -> i64 {
+    db::read(path, |database| database.count_events("ABC")).unwrap()
+}
+
+/// Damages a page in the middle, but not the start of the file.
+fn damage(path: &str) {
+    let mut bytes = std::fs::read(path).unwrap();
+    let middle = bytes.len() / 2 / 4096 * 4096;
+    bytes[middle..middle + 4096].fill(0xff);
+    std::fs::write(path, bytes).unwrap();
+}
+
+/// The files in the directory of the backups.
+fn backup_files(database: &str) -> Vec<String> {
+    let directory = std::path::Path::new(database).with_file_name("backups");
+    let files = std::fs::read_dir(directory).unwrap();
+    files
+        .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .collect()
+}
+
+#[test]
+fn restoring_replaces_an_open_database() {
+    let path = new_place();
+    let copy = format!("{path}.copy");
+    let mut database = Database::open(&path).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    database.insert(&batch("A")).unwrap();
+    database.add_session(b"ended", 0, 100).unwrap();
+    db::back_up(&path, &copy).unwrap();
+    assert_eq!(db::check(&copy).unwrap().events, 1);
+    database.delete_session(b"ended").unwrap();
+    database.add_session(b"new", 0, 100).unwrap();
+    database.insert(&batch("B")).unwrap();
+
+    // As from the command line, while the server has the database open.
+    backups::restore_file(&path, &copy).unwrap();
+    assert_eq!(stored(&path), 1);
+    assert!(database.has_session(b"new", 0).unwrap());
+    assert!(
+        !database.has_session(b"ended", 0).unwrap(),
+        "logged out stays logged out"
+    );
+    let files = backup_files(&path);
+    assert_eq!(files.len(), 1, "nothing temporary is left: {files:?}");
+    let before = format!("{}/{}", path.replace("/plainstats.db", "/backups"), files[0]);
+    assert_eq!(stored(&before), 2, "it can be undone");
+
+    database.insert(&batch("B")).unwrap();
+    assert_eq!(stored(&path), 2);
+}
+
+#[test]
+fn users_stay_the_same_after_restoring_on_another_server() {
+    let (old, new) = (new_place(), new_place());
+    let mut database = Database::open(&old).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    database.insert(&batch("A")).unwrap();
+    // The other server runs already, with a salt of its own.
+    let mut running = Database::open(&new).unwrap();
+    backups::restore_file(&new, &old).unwrap();
+    running.insert(&batch("B")).unwrap();
+    let users: i64 = rusqlite::Connection::open(&new)
+        .unwrap()
+        .query_row("SELECT count(DISTINCT user) FROM events", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!((stored(&new), users), (2, 1));
+}
+
+#[test]
+fn unusable_backups_change_nothing() {
+    let path = new_place();
+    let mut database = Database::open(&path).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    for number in 0..200 {
+        database.insert(&batch(&format!("Event.{number}"))).unwrap();
+    }
+    let damaged = format!("{path}.damaged");
+    db::back_up(&path, &damaged).unwrap();
+    damage(&damaged);
+    let text = format!("{path}.txt");
+    std::fs::write(&text, "not a database").unwrap();
+    let other = format!("{path}.other");
+    rusqlite::Connection::open(&other)
+        .unwrap()
+        .execute_batch("CREATE TABLE notes (text TEXT)")
+        .unwrap();
+    for wrong in [&damaged, &text, &other, &format!("{path}.missing")] {
+        assert!(db::check(wrong).is_err(), "{wrong}");
+        assert!(backups::restore_file(&path, wrong).is_err(), "{wrong}");
+    }
+    assert_eq!(stored(&path), 200);
+    assert!(!std::fs::exists(format!("{path}.missing")).unwrap());
+
+    let new = new_place();
+    assert!(backups::restore_file(&new, &text).is_err());
+    assert!(!std::fs::exists(&new).unwrap(), "no empty database is left behind");
+}
+
+#[test]
+fn backups_can_be_sent_and_received() {
+    let path = new_place();
+    let mut database = Database::open(&path).unwrap();
+    database.insert(&batch("A")).unwrap();
+    let mut sent = Vec::new();
+    backups::export(&path, &mut sent).unwrap();
+    let received = backups::receive(&path, &mut sent.as_slice()).unwrap();
+    assert_eq!(db::check(received.path()).unwrap().events, 1);
+    drop(received);
+    assert!(backup_files(&path).is_empty());
+}
+
+/// Uploads a file. Returns where it leads.
+async fn upload(server: &Router, cookie: &str, name: &str, file: &[u8]) -> String {
+    let mut body = format!(
+        "--limit\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{name}\"\r\n\
+         Content-Type: application/octet-stream\r\n\r\n"
+    )
+    .into_bytes();
+    body.extend(file);
+    body.extend(b"\r\n--limit--\r\n");
+    let request = Request::post("/backups/upload")
+        .header(header::COOKIE, cookie)
+        .header(header::CONTENT_TYPE, "multipart/form-data; boundary=limit")
+        .header(header::CONTENT_LENGTH, body.len())
+        .header("sec-fetch-site", "same-origin")
+        .body(Body::from(body))
+        .unwrap();
+    let response = server.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    response.headers()[header::LOCATION].to_str().unwrap().to_owned()
+}
+
+/// Waits until nothing is running.
+async fn finished_list(server: &Router) -> String {
+    loop {
+        let list = open(server, "/backups/list").await;
+        if !list.contains("hx-get") {
+            return list;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+}
+
+#[tokio::test]
+async fn uploaded_backups_can_be_checked_and_restored() {
+    let source = new_place();
+    let mut database = Database::open(&source).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    for number in 0..200 {
+        database.insert(&batch(&format!("Event.{number}"))).unwrap();
+    }
+    let copy = format!("{source}.copy");
+    db::back_up(&source, &copy).unwrap();
+
+    let path = new_place();
+    let server = router(App::new(config(&path, "secret")).unwrap());
+    let cookie = cookie(&server).await;
+    let name = "plainstats-2026-12-24-030405.db";
+    let file = std::fs::read(&copy).unwrap();
+    let to = upload(&server, &cookie, name, &file).await;
+    assert_eq!(to, "/backups?restore=plainstats-2026-12-24-030405-manual.db");
+    let page = open(&server, &to).await;
+    assert!(page.contains("1 app and 200 events"), "{page}");
+    assert_eq!(stored(&path), 0, "nothing is restored without asking");
+    let again = upload(&server, &cookie, name, &file).await;
+    assert_eq!(
+        again, "/backups?restore=plainstats-2026-12-24-030406-manual.db",
+        "none is replaced"
+    );
+
+    let backup = to.replace("?restore=", "/");
+    post(&server, &format!("{backup}/check"), "").await;
+    let list = finished_list(&server).await;
+    assert!(list.contains("is fine. It has 1 app and 200 events"), "{list}");
+
+    post(&server, &format!("{backup}/restore"), "").await;
+    let list = finished_list(&server).await;
+    assert!(list.contains("The backup was restored"), "{list}");
+    assert_eq!(stored(&path), 200);
+    assert_eq!(list.matches(" data-backup>").count(), 3, "with the one of before");
+    let (status, _) = visit(&server, "/backups", &cookie).await;
+    assert_eq!(status, StatusCode::OK, "still logged in");
+    let (status, _) = ingest(&server, "/v3/com.example/", &json!([event("New")])).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(stored(&path), 201);
+
+    // Larger than the usual limit for requests, to reach the check of the content.
+    assert_eq!(upload(&server, &cookie, "a.db", &vec![1; 3_000_000]).await, "/backups");
+    assert!(finished_list(&server).await.contains("The file was not added"));
+
+    let backup = again.replace("?restore=", "/");
+    damage(&format!("{}{backup}", path.replace("/plainstats.db", "")));
+    for action in ["check", "restore"] {
+        post(&server, &format!("{backup}/{action}"), "").await;
+        let list = finished_list(&server).await;
+        assert!(
+            list.contains("role=\"alert\"") && list.contains("damaged"),
+            "{action}: {list}"
+        );
+        let (status, _) = post(&server, &format!("/backups/plainstats.db/{action}"), "").await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    assert_eq!(stored(&path), 201);
+    assert_eq!(backup_files(&path).len(), 3, "nothing temporary is left");
 }
 
 #[test]

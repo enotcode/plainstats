@@ -33,6 +33,33 @@
     </div>
     <p class="mt-3 max-w-prose text-sm text-muted">Backups by hand are counted separately. Older ones are deleted when the next one is made.</p>
     {{ list|safe }}
+    <section class="mt-14 max-w-prose">
+      <h2 class="text-lg font-semibold">Use a downloaded backup</h2>
+      <p class="mt-1 text-sm text-muted">Adds the file to the backups above. Before it is restored, you are asked again.</p>
+      <form class="mt-4 flex flex-wrap items-center gap-3" method="post" action="/backups/upload" enctype="multipart/form-data">
+        <input class="field mt-0 w-auto max-w-full" type="file" name="file" accept=".db" required aria-label="Backup file">
+        <button class="button">Upload</button>
+      </form>
+    </section>
+    {% if let Some((row, contents)) = restoring %}
+    <dialog class="dialog" aria-labelledby="restore-title" closedby="any" open>
+      <form class="grid gap-5" method="post" action="/backups/{{ row.name }}/restore">
+        <h2 class="text-xl font-semibold tracking-tight" id="restore-title">Restore this backup?</h2>
+        {% match contents %}
+        {% when Ok(contents) %}
+        <p class="text-muted">It is of {{ row.time }} UTC and has {{ contents }}.</p>
+        <p class="text-muted">All apps, events and settings go back to that state. What is there now is saved as a new backup first, and you stay logged in.</p>
+        <div class="mt-1 flex gap-3">
+          <button class="button">Restore backup</button>
+          <button class="button-quiet" formmethod="dialog">Cancel</button>
+        </div>
+        {% when Err(error) %}
+        <p class="text-danger" role="alert">This is not possible: {{ error }}</p>
+        <div class="mt-1 flex gap-3"><button class="button" formmethod="dialog">Close</button></div>
+        {% endmatch %}
+      </form>
+    </dialog>
+    {% endif %}
     {% if let Some(row) = deleting %}
     <dialog class="dialog" aria-labelledby="delete-title" closedby="any" open>
       <form class="grid gap-5" method="post" action="/backups/{{ row.name }}/delete">

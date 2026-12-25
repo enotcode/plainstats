@@ -106,26 +106,39 @@ IPv6 addresses count per /64 network. The addresses are only kept in memory. Thi
 
 Plainstats makes a backup every day and keeps the last 7. Under **Backups**, you can change that or turn it off, make one at once, and download them. They are in the directory `backups` next to the database, so each one needs as much space as the database. If the disk is too full, the page says so.
 
-This protects from mistakes and failed updates, but not from losing the server or its volume: keep a downloaded one on a different computer.
+This protects from mistakes and failed updates, but not from losing the server or its volume: [keep some on a different computer](#keep-backups-outside-of-the-server).
 
-From the command line, `plainstats backup <file>` makes one too. With Compose:
+#### Check and restore
+
+Every backup is checked for damage when it is made. On the page, **Check** does that again and shows what is in it, and **Restore** goes back to it. The server keeps running, and you stay logged in. Before anything is replaced, the backup is checked and the current database is saved as a new backup, so you can undo it. For a while, this needs free space for the database and twice the backup.
+
+To use a file from another computer, for example on a new server, add it under **Use a downloaded backup**. Your proxy has to accept requests of its size. If it does not, use the command line.
+
+The same works there, also while the server runs. With `-` instead of a file, backups are written to the output and read from the input:
 
 ```sh
-docker compose exec plainstats /plainstats backup /data/backup.db
-docker compose cp plainstats:/data/backup.db .
+docker compose exec -T plainstats /plainstats backup - > backup.db
+docker compose exec -T plainstats /plainstats check - < backup.db
+docker compose exec -T plainstats /plainstats restore - < backup.db
 ```
 
-To restore one, stop the server and put it in the place of the database, here with the name `backup.db`:
+Without Docker, use `plainstats backup backup.db`, `plainstats check backup.db` and `plainstats restore backup.db`.
+
+If the current database is damaged, it cannot be saved, so nothing is restored. Then stop the server, move `plainstats.db`, `plainstats.db-wal` and `plainstats.db-shm` to a different directory, start it again and restore the backup.
+
+#### Keep backups outside of the server
+
+Let another computer get them, so the server needs no access to it. This makes a backup on the server over SSH and saves it with the date. An incomplete one does not replace anything:
 
 ```sh
-docker compose stop plainstats
-docker run --rm -v plainstats_data:/data -v "$PWD":/backup alpine sh -c '
-  cp /backup/backup.db /data/restored.db &&
-  chown 1000:1000 /data/restored.db &&
-  rm -f /data/plainstats.db-wal /data/plainstats.db-shm &&
-  mv /data/restored.db /data/plainstats.db'
-docker compose start plainstats
+#!/bin/sh
+set -e
+cd ~/plainstats-backups
+ssh me@stats.example.com 'cd plainstats && docker compose exec -T plainstats /plainstats backup -' > unfinished.db
+mv unfinished.db "plainstats-$(date -u +%Y-%m-%d-%H%M%S).db"
 ```
+
+Run it every day, for example with cron. It does not delete old ones. With names like these, an uploaded backup keeps its date.
 
 ## Settings
 

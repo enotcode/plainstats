@@ -1,4 +1,9 @@
-use std::{env, net::SocketAddr, time::Duration};
+use std::{
+    env,
+    io::{self, IsTerminal},
+    net::SocketAddr,
+    time::Duration,
+};
 
 use plainstats::{App, Config, backups, config, db, health, router, volume};
 
@@ -21,16 +26,47 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let arguments: Vec<_> = arguments.iter().map(String::as_str).collect();
     match arguments[..] {
         [] => serve().await,
+        ["backup", "-"] => {
+            if io::stdout().is_terminal() {
+                return Err("the backup would be written to the terminal. Add: > backup.db".into());
+            }
+            Ok(backups::export(&Config::load()?.database, &mut io::stdout().lock())?)
+        }
         ["backup", target] => {
             db::back_up(&Config::load()?.database, target)?;
             println!("Saved a copy of the database as {target}");
             Ok(())
         }
+        ["check", "-"] => {
+            let file = backups::receive(&Config::load()?.database, &mut io::stdin().lock())?;
+            println!("The backup is fine: {}", backups::describe(&db::check(file.path())?));
+            Ok(())
+        }
+        ["check", file] => {
+            let contents = db::check(file).map_err(|error| format!("{file}: {error}"))?;
+            println!("The backup is fine: {}", backups::describe(&contents));
+            Ok(())
+        }
+        ["restore", source] => {
+            let database = Config::load()?.database;
+            let restored = if source == "-" {
+                let file = backups::receive(&database, &mut io::stdin().lock())?;
+                backups::restore_file(&database, file.path())?
+            } else {
+                backups::restore_file(&database, source)?
+            };
+            println!("{restored}");
+            Ok(())
+        }
         // For Docker, which only needs the exit code.
         ["health"] => Ok(health::check(&Config::load()?.address)?),
-        _ => {
-            Err("use it without arguments to start the server, or: plainstats backup <file>, plainstats health".into())
-        }
+        _ => Err("use it without arguments to start the server, or:\n\
+                  plainstats backup <file>   save a copy of the database\n\
+                  plainstats check <file>    look for damage in a backup\n\
+                  plainstats restore <file>  replace the database with a backup\n\
+                  plainstats health          ask the server whether it works\n\
+                  With - as the file, a backup is written to the output or read from the input."
+            .into()),
     }
 }
 

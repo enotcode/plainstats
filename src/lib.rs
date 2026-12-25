@@ -176,7 +176,14 @@ pub fn router(app: App) -> Router {
         .route("/backups", get(backups::page).post(backups::create_now))
         .route("/backups/list", get(backups::list_only))
         .route("/backups/settings", post(backups::update))
+        .route(
+            "/backups/upload",
+            // Limited by the space on the disk.
+            post(backups::upload).layer(DefaultBodyLimit::disable()),
+        )
         .route("/backups/{name}", get(backups::download))
+        .route("/backups/{name}/check", post(backups::check))
+        .route("/backups/{name}/restore", post(backups::restore))
         .route("/backups/{name}/delete", post(backups::delete))
         .fallback(web::no_such_page)
         .layer(middleware::from_fn_with_state(app.clone(), login::protect))

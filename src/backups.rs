@@ -1,7 +1,8 @@
-//! Copies of the database next to it, made on a schedule or by hand.
+//! Copies of the database next to it, made on a schedule or by hand, and how to go back to one.
 
 use std::{
-    fs, io,
+    fs,
+    io::{self, Read, Write},
     path::{Path as FilePath, PathBuf},
     sync::MutexGuard,
     time::{Duration, Instant},
@@ -10,17 +11,19 @@ use std::{
 use askama::Template;
 use axum::{
     Form,
-    extract::{Path, Query, Request, State},
-    http::{HeaderValue, StatusCode, header},
+    extract::{Multipart, Path, Query, Request, State},
+    http::{HeaderMap, HeaderValue, StatusCode, header},
     response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
 use time::{OffsetDateTime, PrimitiveDateTime, format_description::BorrowedFormatItem, macros::format_description};
+use tokio::io::AsyncWriteExt;
 use tower_http::services::ServeFile;
 
 use crate::{
     App, blocking_result,
-    db::{self, DAY},
+    db::{self, Contents, DAY, Database},
+    overview::grouped,
     web::{self, now, respond},
 };
 
@@ -41,13 +44,42 @@ const RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
 const NAME_TIME: &[BorrowedFormatItem] = format_description!("[year]-[month]-[day]-[hour][minute][second]");
 const UNFINISHED: &str = ".unfinished";
+const TEMPORARY: &str = ".temporary";
+/// How much of a backup is read before the space on the disk is checked again.
+const RECEIVE_BYTES: u64 = 16 * 1024 * 1024;
+
+/// Only one runs at a time.
+#[derive(Clone, Copy, PartialEq)]
+enum Task {
+    BackUp,
+    Check,
+    Restore,
+}
+
+impl Task {
+    fn description(self) -> &'static str {
+        match self {
+            Task::BackUp => "A backup is being made. This can take a while with a large database.",
+            Task::Check => "A backup is being checked. This can take a while if it is large.",
+            Task::Restore => "A backup is being restored. This can take a while if it is large.",
+        }
+    }
+}
+
+/// How the last check, restore or upload ended.
+#[derive(Clone)]
+struct Notice {
+    is_error: bool,
+    text: String,
+}
 
 /// What is known until the server stops. Everything else is read from the directory.
 #[derive(Default)]
 pub struct Progress {
-    is_running: bool,
-    /// Why the last one failed, and when.
+    running: Option<Task>,
+    /// Why the last backup failed, and when.
     failure: Option<(String, Instant)>,
+    notice: Option<Notice>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,6 +116,36 @@ impl Backup {
             is_manual,
         };
         (backup.name() == name).then_some(backup)
+    }
+}
+
+/// A file next to the backups that is deleted when it is no longer needed.
+pub struct Temporary {
+    path: String,
+}
+
+impl Temporary {
+    fn new(database: &str) -> Result<Self, String> {
+        let directory = directory(database);
+        fs::create_dir_all(&directory).map_err(|error| format!("{}: {error}", directory.display()))?;
+        let mut bytes = [0; 8];
+        getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
+        let path = directory.join(hex::encode(bytes) + TEMPORARY);
+        let path = path.to_str().ok_or("the path of the database is not valid text")?;
+        Ok(Self { path: path.into() })
+    }
+
+    pub fn path(&self) -> &str {
+        &self.path
+    }
+}
+
+impl Drop for Temporary {
+    fn drop(&mut self) {
+        // With what SQLite writes next to it.
+        for suffix in ["", "-journal", "-wal", "-shm"] {
+            let _ = fs::remove_file(format!("{}{suffix}", self.path));
+        }
     }
 }
 
@@ -133,6 +195,23 @@ fn remove_unfinished(directory: &FilePath) -> io::Result<()> {
     Ok(())
 }
 
+/// Deletes what is left of uploads and restores that were interrupted. Must not run during one.
+fn remove_temporary(directory: &FilePath) -> io::Result<()> {
+    let files = match fs::read_dir(directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        files => files?,
+    };
+    for file in files {
+        let file = file?;
+        let name = file.file_name();
+        let random = name.to_str().and_then(|name| name.split_once(TEMPORARY));
+        if random.is_some_and(|(random, _)| random.len() == 16 && random.bytes().all(|byte| byte.is_ascii_hexdigit())) {
+            fs::remove_file(file.path())?;
+        }
+    }
+    Ok(())
+}
+
 /// Someone else may have deleted it already.
 fn remove(directory: &FilePath, backup: &Backup) -> io::Result<()> {
     match fs::remove_file(directory.join(backup.name())) {
@@ -155,6 +234,122 @@ fn remove_old(directory: &FilePath, keep: usize, now: i64) -> io::Result<()> {
     Ok(())
 }
 
+/// In bytes, with the changes that SQLite keeps next to a database.
+fn size(path: &str) -> u64 {
+    let size = |path: &str| fs::metadata(path).map_or(0, |file| file.len());
+    size(path) + size(&format!("{path}-wal"))
+}
+
+/// In bytes.
+fn free_space(directory: &FilePath) -> Result<u64, String> {
+    let disk = rustix::fs::statvfs(directory)
+        .map_err(|error| format!("{}: {}", directory.display(), io::Error::from(error)))?;
+    Ok(disk.f_bavail * disk.f_frsize)
+}
+
+/// Moves a finished file to the backups made by hand. Never replaces one: if there is one of the same second,
+/// it gets the next.
+fn keep_file(directory: &FilePath, file: &Temporary, time: i64) -> Result<Backup, String> {
+    let mut backup = Backup { time, is_manual: true };
+    while directory.join(backup.name()).exists() {
+        backup.time += 1000;
+    }
+    fs::rename(file.path(), directory.join(backup.name())).map_err(|error| error.to_string())?;
+    Ok(backup)
+}
+
+/// Writes a backup to the output, for example to store it on another computer.
+pub fn export(database: &str, output: &mut impl Write) -> Result<(), String> {
+    let file = Temporary::new(database)?;
+    if free_space(&directory(database))? < size(database) * 2 {
+        return Err("there is not enough space on the disk to make a backup".into());
+    }
+    db::back_up(database, file.path()).map_err(|error| error.to_string())?;
+    let mut saved = fs::File::open(file.path()).map_err(|error| error.to_string())?;
+    io::copy(&mut saved, output)
+        .and_then(|_| output.flush())
+        .map_err(|error| format!("writing the backup failed: {error}"))
+}
+
+/// Stores a backup from the input until it was used.
+pub fn receive(database: &str, input: &mut impl Read) -> Result<Temporary, String> {
+    let file = Temporary::new(database)?;
+    let mut target = fs::File::create(file.path()).map_err(|error| error.to_string())?;
+    let mut received = 0;
+    loop {
+        let part = io::copy(&mut input.by_ref().take(RECEIVE_BYTES), &mut target)
+            .map_err(|error| format!("reading the backup failed: {error}"))?;
+        if part == 0 {
+            return Ok(file);
+        }
+        received += part;
+        // Its size is not known before. With a full disk, a running server could not store events.
+        if free_space(&directory(database))? < received {
+            return Err("there is not enough space on the disk for this backup".into());
+        }
+    }
+}
+
+/// The first half of a restore, which changes nothing: checks the backup, makes a copy of it that can replace the
+/// database, and saves the database as it is now. Returns that copy and the new backup.
+fn prepare_restore(database: &str, source: &str) -> Result<(Temporary, Backup), String> {
+    db::check(source)?;
+    let directory = directory(database);
+    let prepared = Temporary::new(database)?;
+    // The prepared copy, the same again while it replaces the database, and the backup of the database.
+    let needed = size(source) * 2 + size(database);
+    if free_space(&directory)? < needed {
+        return Err(format!(
+            "there is not enough space on the disk. Restoring it needs {} for a while.",
+            format_size(needed)
+        ));
+    }
+    db::prepare_restore(source, prepared.path(), database).map_err(|error| error.to_string())?;
+    let current = Temporary::new(database)?;
+    db::back_up(database, current.path())
+        .map_err(|error| format!("the current database could not be saved first: {error}"))?;
+    // Older backups are not deleted now: the restored one could be among them.
+    let saved = keep_file(&directory, &current, now())?;
+    Ok((prepared, saved))
+}
+
+fn restored_text(saved: &Backup) -> String {
+    format!(
+        "The backup was restored. What was there before is saved as the backup of {} UTC, made by hand.",
+        format_time(saved.time)
+    )
+}
+
+/// Replaces the database with a backup, also while the server runs. Returns a message about it.
+pub fn restore_file(database: &str, source: &str) -> Result<String, String> {
+    let failed = |error: String| format!("nothing was restored: {error}");
+    // Otherwise, a wrong path would leave an empty database behind.
+    db::contents(source).map_err(failed)?;
+    // On a new server, there may be no database yet.
+    let mut current = Database::open(database).map_err(|error| failed(format!("{database}: {error}")))?;
+    let (prepared, saved) = prepare_restore(database, source).map_err(failed)?;
+    current
+        .replace_with(prepared.path())
+        .map_err(|error| failed(error.to_string()))?;
+    Ok(restored_text(&saved))
+}
+
+/// For example "2 apps and 1,234 events, the last one from Dec 24, 2026, 3:04 UTC".
+pub fn describe(contents: &Contents) -> String {
+    let count = |number: i64, name: &str| {
+        let plural = if number == 1 { "" } else { "s" };
+        format!("{} {name}{plural}", grouped(number))
+    };
+    let last = contents.last_event.map_or(String::new(), |time| {
+        format!(", the last one from {} UTC", format_time(time))
+    });
+    format!(
+        "{} and {}{last}",
+        count(contents.apps, "app"),
+        count(contents.events, "event")
+    )
+}
+
 /// Makes a backup, and deletes those that are too many.
 fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
     let directory = directory(database);
@@ -164,11 +359,9 @@ fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
     // Fewer may be kept than before. On a full disk, this makes room for the new one.
     remove_old(&directory, keep, backup.time).map_err(failed)?;
 
-    let size = |path: &str| fs::metadata(path).map_or(0, |file| file.len());
-    let needed = size(database) + size(&format!("{database}-wal"));
-    let disk = rustix::fs::statvfs(&directory).map_err(|error| failed(error.into()))?;
+    let needed = size(database);
     // As much again stays free: with a full disk, no events could be stored.
-    if disk.f_bavail * disk.f_frsize < needed * 2 {
+    if free_space(&directory)? < needed * 2 {
         return Err(format!(
             "there is not enough space on the disk. A backup needs {}, and the same again has to stay free. \
              Keep fewer backups or make the disk larger, then press the button.",
@@ -213,14 +406,20 @@ async fn listed(app: &App) -> Result<Vec<(Backup, u64)>, String> {
     blocking_result(move || list(&directory).map_err(|error| format!("{}: {error}", directory.display()))).await
 }
 
-/// Only one at a time. Does nothing if one is being made.
+/// Returns false if something else is running.
+fn start(app: &App, task: Task) -> bool {
+    let mut progress = progress(app);
+    if progress.running.is_some() {
+        return false;
+    }
+    progress.running = Some(task);
+    true
+}
+
+/// Does nothing if something else is running.
 async fn run(app: App, is_manual: bool) {
-    {
-        let mut progress = progress(&app);
-        if progress.is_running {
-            return;
-        }
-        progress.is_running = true;
+    if !start(&app, Task::BackUp) {
+        return;
     }
     let result = match settings(&app).await {
         Ok(settings) => {
@@ -234,14 +433,77 @@ async fn run(app: App, is_manual: bool) {
         eprintln!("The backup failed: {error}");
     }
     let mut progress = progress(&app);
-    progress.is_running = false;
+    progress.running = None;
     progress.failure = result.err().map(|error| (error, Instant::now()));
+    if is_manual {
+        progress.notice = None;
+    }
+}
+
+/// Shows how something ended until the next time.
+fn finish(app: &App, result: Result<String, String>) {
+    let mut progress = progress(app);
+    progress.running = None;
+    progress.notice = Some(notice(result));
+}
+
+fn notice(result: Result<String, String>) -> Notice {
+    let is_error = result.is_err();
+    let text = result.unwrap_or_else(|error| {
+        eprintln!("{error}");
+        error
+    });
+    Notice { is_error, text }
+}
+
+/// Does nothing if something else is running.
+async fn run_check(app: App, backup: Backup) {
+    if !start(&app, Task::Check) {
+        return;
+    }
+    let time = format_time(backup.time);
+    let path = directory(&app.config.database).join(backup.name());
+    let result = blocking_result(move || db::check(&path.to_string_lossy())).await;
+    finish(
+        &app,
+        result
+            .map(|contents| format!("The backup of {time} UTC is fine. It has {}.", describe(&contents)))
+            .map_err(|error| format!("The backup of {time} UTC cannot be used: {error}")),
+    );
+}
+
+/// Does nothing if something else is running.
+async fn run_restore(app: App, backup: Backup) {
+    if !start(&app, Task::Restore) {
+        return;
+    }
+    let config = app.config.clone();
+    let path = directory(&config.database).join(backup.name());
+    let result = async {
+        let (prepared, saved) =
+            blocking_result(move || prepare_restore(&config.database, &path.to_string_lossy())).await?;
+        // New events wait only for this part.
+        app.write(move |database| database.replace_with(prepared.path()))
+            .await?;
+        Ok(restored_text(&saved))
+    };
+    let result = result.await.map_err(|error: String| {
+        let time = format_time(backup.time);
+        format!("The backup of {time} UTC was not restored, nothing has changed: {error}")
+    });
+    finish(&app, result);
 }
 
 /// Removes interrupted copies before the server accepts backup requests.
 pub async fn clean_up(app: &App) {
     let place = directory(&app.config.database);
-    if let Err(error) = blocking_result(move || remove_unfinished(&place).map_err(|error| error.to_string())).await {
+    if let Err(error) = blocking_result(move || {
+        remove_unfinished(&place)
+            .and_then(|()| remove_temporary(&place))
+            .map_err(|error| error.to_string())
+    })
+    .await
+    {
         eprintln!("Deleting an unfinished backup failed: {error}");
     }
 }
@@ -277,8 +539,9 @@ struct BackupView {
 #[derive(Template)]
 #[template(path = "backups_list.html")]
 struct ListPart {
-    is_running: bool,
+    running: Option<Task>,
     error: String,
+    notice: Option<Notice>,
     /// Empty if there is no schedule.
     next: String,
     total: String,
@@ -292,6 +555,8 @@ struct BackupsPage {
     list: ListPart,
     /// The one to confirm the deletion of.
     deleting: Option<BackupView>,
+    /// The one to confirm the restore of, and what is in it or why it cannot be used.
+    restoring: Option<(BackupView, Result<String, String>)>,
 }
 
 impl BackupsPage {
@@ -302,9 +567,9 @@ impl BackupsPage {
 }
 
 async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
-    let (is_running, failure) = {
+    let (running, failure, notice) = {
         let progress = progress(app);
-        (progress.is_running, progress.failure.clone())
+        (progress.running, progress.failure.clone(), progress.notice.clone())
     };
     let backups = listed(app).await?;
     let retry_in = failure
@@ -312,7 +577,8 @@ async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
         .map_or(Duration::ZERO, |(_, time)| RETRY_AFTER.saturating_sub(time.elapsed()));
     let next = next(settings, &backups, retry_in, now());
     Ok(ListPart {
-        is_running,
+        running,
+        notice,
         error: failure.map(|(error, _)| error).unwrap_or_default(),
         next: match next {
             Some(next) if next <= now() => "within a minute".into(),
@@ -336,6 +602,7 @@ async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
 #[serde(default)]
 pub struct Parameters {
     delete: String,
+    restore: String,
 }
 
 pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
@@ -343,10 +610,19 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
         let settings = settings(&app).await?;
         let list = list_part(&app, settings).await?;
         let deleting = list.rows.iter().find(|row| row.name == parameters.delete).cloned();
+        let restoring = match list.rows.iter().find(|row| row.name == parameters.restore).cloned() {
+            Some(row) => {
+                let path = directory(&app.config.database).join(&row.name);
+                let contents = blocking_result(move || db::contents(&path.to_string_lossy())).await;
+                Some((row, contents.map(|contents| describe(&contents))))
+            }
+            None => None,
+        };
         Ok(BackupsPage {
             settings,
             list,
             deleting,
+            restoring,
         })
     };
     respond(page.await)
@@ -360,10 +636,86 @@ pub async fn list_only(State(app): State<App>) -> Response {
 
 /// Does not wait for the backup: with a large database, it takes longer than browsers and proxies wait.
 pub async fn create_now(State(app): State<App>) -> Response {
-    let running = tokio::spawn(run(app, true));
+    in_background(run(app, true)).await
+}
+
+async fn in_background(task: impl Future<Output = ()> + Send + 'static) -> Response {
     // A small one is ready when the page is shown.
-    let _ = tokio::time::timeout(Duration::from_millis(500), running).await;
+    let _ = tokio::time::timeout(Duration::from_millis(500), tokio::spawn(task)).await;
     Redirect::to("/backups").into_response()
+}
+
+/// `None` if there is no backup with this name.
+fn existing(app: &App, name: &str) -> Option<Backup> {
+    // Checked, so the path cannot lead to other files.
+    let backup = Backup::from_name(name)?;
+    directory(&app.config.database).join(name).exists().then_some(backup)
+}
+
+pub async fn check(State(app): State<App>, Path(name): Path<String>) -> Response {
+    match existing(&app, &name) {
+        Some(backup) => in_background(run_check(app, backup)).await,
+        None => not_found(),
+    }
+}
+
+pub async fn restore(State(app): State<App>, Path(name): Path<String>) -> Response {
+    match existing(&app, &name) {
+        Some(backup) => in_background(run_restore(app, backup)).await,
+        None => not_found(),
+    }
+}
+
+/// Adds a backup from another computer to the others, and asks whether to restore it.
+pub async fn upload(State(app): State<App>, headers: HeaderMap, form: Multipart) -> Response {
+    match store_upload(&app, &headers, form).await {
+        Ok(backup) => Redirect::to(&format!("/backups?restore={}", backup.name())).into_response(),
+        Err(error) => {
+            progress(&app).notice = Some(notice(Err(format!("The file was not added: {error}"))));
+            Redirect::to("/backups").into_response()
+        }
+    }
+}
+
+async fn store_upload(app: &App, headers: &HeaderMap, mut form: Multipart) -> Result<Backup, String> {
+    let file = Temporary::new(&app.config.database)?;
+    let directory = directory(&app.config.database);
+    let length = headers
+        .get(header::CONTENT_LENGTH)
+        .and_then(|length| length.to_str().ok());
+    let length: u64 = length
+        .and_then(|length| length.parse().ok())
+        .ok_or("the browser did not send its size")?;
+    // As for new backups.
+    if free_space(&directory)? / 2 < length {
+        return Err(format!(
+            "there is not enough space on the disk. It needs {}, and the same again has to stay free.",
+            format_size(length)
+        ));
+    }
+    let mut field = loop {
+        let field = form.next_field().await.map_err(|error| error.to_string())?;
+        let field = field.ok_or("choose a file first")?;
+        if field.name() == Some("file") {
+            break field;
+        }
+    };
+    // Of the backup, if the file still has the name it was downloaded with.
+    let time = field.file_name().and_then(Backup::from_name).map(|backup| backup.time);
+    let mut target = tokio::fs::File::create(file.path())
+        .await
+        .map_err(|error| error.to_string())?;
+    while let Some(part) = field.chunk().await.map_err(|error| error.to_string())? {
+        target.write_all(&part).await.map_err(|error| error.to_string())?;
+    }
+    target.sync_all().await.map_err(|error| error.to_string())?;
+    drop(target);
+    // Damage is looked for before it is restored: with a large file, that takes longer than browsers wait.
+    blocking_result(move || {
+        db::contents(file.path())?;
+        keep_file(&directory, &file, time.unwrap_or_else(now))
+    })
+    .await
 }
 
 /// Only what is changed.

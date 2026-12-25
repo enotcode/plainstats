@@ -1,6 +1,7 @@
-<section id="backups" class="mt-10"{% if is_running %} hx-get="/backups/list" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
+<section id="backups" class="mt-10"{% if running.is_some() %} hx-get="/backups/list" hx-trigger="every 2s" hx-swap="outerHTML"{% endif %}>
       {% if !error.is_empty() %}<p class="mb-6 max-w-prose text-danger" role="alert">The last backup failed: {{ error }}</p>{% endif %}
-      <p class="text-muted" role="status">{% if is_running %}A backup is being made. This can take a while with a large database.{% else if next.is_empty() %}Backups are only made when you press the button.{% else %}The next backup is made {{ next }}.{% endif %}</p>
+      {% if let Some(notice) = notice %}{% if running.is_none() %}<p class="mb-6 max-w-prose{% if notice.is_error %} text-danger{% endif %}" role="{% if notice.is_error %}alert{% else %}status{% endif %}">{{ notice.text }}</p>{% endif %}{% endif %}
+      <p class="text-muted" role="status">{% if let Some(task) = running %}{{ task.description() }}{% else if next.is_empty() %}Backups are only made when you press the button.{% else %}The next backup is made {{ next }}.{% endif %}</p>
       {% if !rows.is_empty() %}
       <div class="mt-6 overflow-x-auto">
         <table class="w-full text-right text-sm tabular-nums">
@@ -8,7 +9,9 @@
             <tr>
               <th class="cell w-full text-left font-normal">Made at (UTC)</th>
               <th class="cell font-normal">Size</th>
+              <th class="cell"><span class="sr-only">Check</span></th>
               <th class="cell"><span class="sr-only">Download</span></th>
+              <th class="cell"><span class="sr-only">Restore</span></th>
               <th class="cell"><span class="sr-only">Delete</span></th>
             </tr>
           </thead>
@@ -17,13 +20,15 @@
             <tr class="border-t border-line" data-backup>
               <th class="cell text-left font-semibold">{{ row.time }}{% if row.is_manual %} <span class="font-normal text-muted">by hand</span>{% endif %}</th>
               <td class="cell whitespace-nowrap">{{ row.size }}</td>
+              <td class="cell"><form method="post" action="/backups/{{ row.name }}/check"><button class="link cursor-pointer" aria-label="Check the backup of {{ row.time }}">Check</button></form></td>
               <td class="cell"><a class="link" href="/backups/{{ row.name }}" download aria-label="Download the backup of {{ row.time }}">Download</a></td>
+              <td class="cell"><a class="link" href="/backups?restore={{ row.name }}" aria-label="Restore the backup of {{ row.time }}">Restore</a></td>
               <td class="cell"><a class="text-danger underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-danger" href="/backups?delete={{ row.name }}" aria-label="Delete the backup of {{ row.time }}">Delete</a></td>
             </tr>
             {% endfor %}
           </tbody>
         </table>
       </div>
-      <p class="mt-6 max-w-prose text-sm text-muted">They take {{ total }} in total and are on the same disk as the database. Download one from time to time: if the server is lost, they are lost too.</p>
+      <p class="mt-6 max-w-prose text-sm text-muted">They take {{ total }} in total and are on the same disk as the database. If the server is lost, they are lost too: download one from time to time, or let another computer <a class="link" href="https://github.com/enotcode/plainstats#keep-backups-outside-of-the-server" target="_blank" rel="noreferrer">get them automatically</a>.</p>
       {% endif %}
     </section>
