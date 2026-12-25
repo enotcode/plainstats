@@ -172,6 +172,17 @@ pub struct Range {
     /// Milliseconds since 1970, `to` is not included.
     pub from: i64,
     pub to: i64,
+    pub segment: Segment,
+}
+
+/// Which users to count, by what their events have. `None` means all.
+#[derive(Clone, Default)]
+pub struct Segment {
+    /// Of the app.
+    pub version: Option<String>,
+    pub platform: Option<String>,
+    /// Of the device.
+    pub model: Option<String>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -619,8 +630,49 @@ pub fn prepare_restore(backup: &str, target: &str) -> Result<(), Box<dyn Error>>
 
 /// With the parameters app IDs, test mode, from and to.
 /// A list of apps, even if it has all of them, lets SQLite use the index for the dates too.
-const IN_RANGE: &str = "app_id IN (SELECT value FROM json_each(?1)) AND is_test = ?2
-    AND received_at >= ?3 AND received_at < ?4";
+macro_rules! in_range {
+    () => {
+        "app_id IN (SELECT value FROM json_each(?1)) AND is_test = ?2
+         AND received_at >= ?3 AND received_at < ?4"
+    };
+}
+
+/// With the parameters version, platform and model, which may be empty.
+macro_rules! in_segment {
+    () => {
+        concat!(
+            "(?5 IS NULL OR ",
+            parameter!("TelemetryDeck.AppInfo.version"),
+            " = ?5)
+             AND (?6 IS NULL OR ",
+            parameter!("TelemetryDeck.Device.platform"),
+            " = ?6)
+             AND (?7 IS NULL OR ",
+            parameter!("TelemetryDeck.Device.modelName"),
+            " = ?7)"
+        )
+    };
+}
+const IN_SEGMENT: &str = in_segment!();
+const IN_RANGE: &str = in_range!();
+/// Needs `counted!` for its parameters. Those of the query itself begin with ?8.
+const IS_COUNTED: &str = concat!(in_range!(), " AND ", in_segment!());
+
+/// The parameters of `IS_COUNTED`, and then those of the query.
+macro_rules! counted {
+    ($range:expr $(, $parameter:expr)*) => {
+        params![
+            app_ids($range),
+            $range.is_test,
+            $range.from,
+            $range.to,
+            $range.segment.version,
+            $range.segment.platform,
+            $range.segment.model
+            $(, $parameter)*
+        ]
+    };
+}
 
 fn app_ids(range: &Range) -> String {
     serde_json::Value::from(range.app_ids.clone()).to_string()
@@ -827,15 +879,9 @@ impl Snapshot<'_> {
     /// The first is not the sum of the others: a user can come back on another day.
     pub fn counts(&self, range: &Range) -> rusqlite::Result<(Counts, Daily<Counts>)> {
         let mut query = self.transaction.prepare_cached(&format!(
-            "SELECT received_at / {DAY}, name IS ?5, user, session FROM events WHERE {IN_RANGE}"
+            "SELECT received_at / {DAY}, name IS ?8, user, session FROM events WHERE {IS_COUNTED}"
         ))?;
-        let mut rows = query.query(params![
-            app_ids(range),
-            range.is_test,
-            range.from,
-            range.to,
-            NEW_INSTALL
-        ])?;
+        let mut rows = query.query(counted!(range, NEW_INSTALL))?;
         let numbers = Numbers::default();
         let mut all = Tally::default();
         let mut days: BTreeMap<i64, Tally> = BTreeMap::new();
@@ -858,8 +904,8 @@ impl Snapshot<'_> {
     pub fn users(&self, range: &Range) -> rusqlite::Result<i64> {
         let mut query = self
             .transaction
-            .prepare_cached(&format!("SELECT user FROM events WHERE {IN_RANGE}"))?;
-        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
+            .prepare_cached(&format!("SELECT user FROM events WHERE {IS_COUNTED}"))?;
+        let mut rows = query.query(counted!(range))?;
         let numbers = Numbers::default();
         let mut users = HashSet::new();
         while let Some(row) = rows.next()? {
@@ -870,6 +916,7 @@ impl Snapshot<'_> {
 
     /// Who installed an app on each day of the range, and how many of them used it exactly so many days later.
     /// Someone who installs two apps counts for each of them, and has to come back to the same one.
+    /// Only the first install has to be in the segment: someone who comes back may have a newer version by then.
     /// Days without new installs are left out.
     pub fn retention<const COUNT: usize>(
         &self,
@@ -882,23 +929,25 @@ impl Snapshot<'_> {
             Ok(numbers.0.hash_one((app, user)))
         };
 
-        // The day of the first install, and on which of the days they came back.
-        let mut users: HashMap<u64, (i64, [bool; COUNT])> = HashMap::new();
+        // The time of the first install, and whether it is in the segment.
+        let mut installs: HashMap<u64, (i64, bool)> = HashMap::new();
         let mut query = self.transaction.prepare_cached(&format!(
-            "SELECT received_at / {DAY}, app_id, user FROM events WHERE {IN_RANGE} AND name = ?5"
+            "SELECT received_at, app_id, user, {IN_SEGMENT} FROM events WHERE {IN_RANGE} AND name = ?8"
         ))?;
-        let mut rows = query.query(params![
-            app_ids(range),
-            range.is_test,
-            range.from,
-            range.to,
-            NEW_INSTALL
-        ])?;
+        let mut rows = query.query(counted!(range, NEW_INSTALL))?;
         while let Some(row) = rows.next()? {
-            let day = row.get(0)?;
-            let (first_day, _) = users.entry(user_of_app(row)?).or_insert((day, [false; COUNT]));
-            *first_day = day.min(*first_day);
+            let install = (row.get(0)?, row.get(3)?);
+            let first = installs.entry(user_of_app(row)?).or_insert(install);
+            if install.0 < first.0 {
+                *first = install;
+            }
         }
+        // The day of the install, and on which of the days they came back.
+        let mut users: HashMap<u64, (i64, [bool; COUNT])> = installs
+            .into_iter()
+            .filter(|(_, (_, is_in_segment))| *is_in_segment)
+            .map(|(user, (time, _))| (user, (time / DAY, [false; COUNT])))
+            .collect();
         if users.is_empty() {
             return Ok(Vec::new());
         }
@@ -933,18 +982,16 @@ impl Snapshot<'_> {
     /// Whether there is anything to count.
     pub fn has_events(&self, range: &Range) -> rusqlite::Result<bool> {
         self.transaction
-            .prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM events WHERE {IN_RANGE})"))?
-            .query_row(params![app_ids(range), range.is_test, range.from, range.to], |row| {
-                row.get(0)
-            })
+            .prepare_cached(&format!("SELECT EXISTS (SELECT 1 FROM events WHERE {IS_COUNTED})"))?
+            .query_row(counted!(range), |row| row.get(0))
     }
 
     /// The most frequent first.
     pub fn events(&self, range: &Range) -> rusqlite::Result<Vec<EventCounts>> {
         let mut query = self
             .transaction
-            .prepare_cached(&format!("SELECT name, user FROM events WHERE {IN_RANGE}"))?;
-        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
+            .prepare_cached(&format!("SELECT name, user FROM events WHERE {IS_COUNTED}"))?;
+        let mut rows = query.query(counted!(range))?;
         let numbers = Numbers::default();
         let mut names: HashMap<Option<u64>, (Option<String>, Tally)> = HashMap::new();
         while let Some(row) = rows.next()? {
@@ -970,9 +1017,9 @@ impl Snapshot<'_> {
     /// Days without events are left out.
     pub fn event_counts(&self, range: &Range, name: Option<&str>) -> rusqlite::Result<([i64; 2], Daily<[i64; 2]>)> {
         let mut query = self.transaction.prepare_cached(&format!(
-            "SELECT received_at / {DAY}, user FROM events WHERE {IN_RANGE} AND name IS ?5"
+            "SELECT received_at / {DAY}, user FROM events WHERE {IS_COUNTED} AND name IS ?8"
         ))?;
-        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to, name])?;
+        let mut rows = query.query(counted!(range, name))?;
         let numbers = Numbers::default();
         let mut all = Tally::default();
         let mut days: BTreeMap<i64, Tally> = BTreeMap::new();
@@ -995,14 +1042,11 @@ impl Snapshot<'_> {
             .prepare_cached(&format!(
                 "SELECT key FROM (
                     SELECT key FROM events, json_each(parameters) WHERE events.id IN (
-                        SELECT id FROM events WHERE {IN_RANGE} AND name IS ?5 ORDER BY received_at DESC LIMIT 1000
-                    ) GROUP BY key ORDER BY count(*) DESC, key LIMIT ?6
+                        SELECT id FROM events WHERE {IS_COUNTED} AND name IS ?8 ORDER BY received_at DESC LIMIT 1000
+                    ) GROUP BY key ORDER BY count(*) DESC, key LIMIT ?9
                  ) ORDER BY key COLLATE NOCASE"
             ))?
-            .query_map(
-                params![app_ids(range), range.is_test, range.from, range.to, name, limit as i64],
-                |row| row.get(0),
-            )?
+            .query_map(counted!(range, name, limit as i64), |row| row.get(0))?
             .collect()
     }
 
@@ -1017,13 +1061,13 @@ impl Snapshot<'_> {
         let path = format!("$.\"{parameter}\"");
         let mut query = self.transaction.prepare_cached(&format!(
             // SQLite would turn true and false into 1 and 0.
-            "SELECT CASE json_type(parameters, ?6) WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
-                    ELSE CAST(json_extract(parameters, ?6) AS TEXT) END AS text,
+            "SELECT CASE json_type(parameters, ?9) WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+                    ELSE CAST(json_extract(parameters, ?9) AS TEXT) END AS text,
                 count(*), count(DISTINCT user), count(value), total(value), min(value), max(value)
-             FROM events WHERE {IN_RANGE} AND name IS ?5
+             FROM events WHERE {IS_COUNTED} AND name IS ?8
              GROUP BY text ORDER BY count(*) DESC, text"
         ))?;
-        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to, name, path])?;
+        let mut rows = query.query(counted!(range, name, path))?;
         let mut breakdown = Breakdown {
             values: Vec::new(),
             other_values: 0,
@@ -1061,9 +1105,9 @@ impl Snapshot<'_> {
     /// At most `limit` of each kind.
     pub fn top_values(&self, range: &Range, limit: usize) -> rusqlite::Result<TopValues> {
         let mut query = self.transaction.prepare_cached(&format!(
-            "SELECT user, {VERSION}, {PLATFORM}, {SYSTEM}, {MODEL} FROM events WHERE {IN_RANGE}"
+            "SELECT user, {VERSION}, {PLATFORM}, {SYSTEM}, {MODEL} FROM events WHERE {IS_COUNTED}"
         ))?;
-        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
+        let mut rows = query.query(counted!(range))?;
         let numbers = Numbers::default();
         let mut seen = HashSet::new();
         let mut kinds: [HashMap<String, HashSet<u64>>; 3] = Default::default();
@@ -1083,21 +1127,61 @@ impl Snapshot<'_> {
                 }
             }
         }
-        let [versions, systems, models] = kinds.map(|values| {
-            let mut values: Vec<_> = values
-                .into_iter()
-                .map(|(value, users)| (value, users.len() as i64))
-                .collect();
-            values.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-            values.truncate(limit);
-            values
-        });
+        let [versions, systems, models] = kinds.map(|values| most_common(values, limit));
         Ok(TopValues {
             versions,
             systems,
             models,
         })
     }
+
+    /// The versions, platforms and models to choose from, each with the number of its users. Of those who have the
+    /// other two values of the segment: the numbers are what a page shows after the choice.
+    pub fn segments(&self, range: &Range, limit: usize) -> rusqlite::Result<[Vec<(String, i64)>; 3]> {
+        let mut query = self.transaction.prepare_cached(&format!(
+            "SELECT user, {VERSION}, {PLATFORM}, {MODEL} FROM events WHERE {IN_RANGE}"
+        ))?;
+        let mut rows = query.query(params![app_ids(range), range.is_test, range.from, range.to])?;
+        let numbers = Numbers::default();
+        let segment = &range.segment;
+        let chosen = [&segment.version, &segment.platform, &segment.model]
+            .map(|value| value.as_ref().map(|value| numbers.of(ValueRef::Text(value.as_bytes()))));
+        let mut seen = HashSet::new();
+        let mut kinds: [HashMap<String, HashSet<u64>>; 3] = Default::default();
+        while let Some(row) = rows.next()? {
+            let mut values = [None; 4];
+            for (index, value) in values.iter_mut().enumerate() {
+                *value = numbers.of(row.get_ref(index)?);
+            }
+            // Nearly all events have the same values as another one of their user.
+            let Some(user) = values[0].filter(|_| seen.insert(numbers.0.hash_one(values))) else {
+                continue;
+            };
+            let fits: [bool; 3] =
+                std::array::from_fn(|index| chosen[index].is_none_or(|chosen| chosen == values[index + 1]));
+            for (index, users) in kinds.iter_mut().enumerate() {
+                if (0..3).all(|other| other == index || fits[other])
+                    && let Some(value) = row
+                        .get::<_, Option<String>>(index + 1)?
+                        .filter(|value| !value.is_empty())
+                {
+                    users.entry(value).or_default().insert(user);
+                }
+            }
+        }
+        Ok(kinds.map(|values| most_common(values, limit)))
+    }
+}
+
+/// The values that most users have, with their number.
+fn most_common(values: HashMap<String, HashSet<u64>>, limit: usize) -> Vec<(String, i64)> {
+    let mut values: Vec<_> = values
+        .into_iter()
+        .map(|(value, users)| (value, users.len() as i64))
+        .collect();
+    values.sort_unstable_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+    values.truncate(limit);
+    values
 }
 
 /// Some SDKs send "iOS 26" as the version of the system, the one for Kotlin only "16".
@@ -1116,6 +1200,33 @@ fn system_name(platform: Option<String>, system: Option<String>) -> Option<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Otherwise, pages get many times slower with a large database, but nothing else would show it.
+    #[test]
+    fn segments_only_need_the_index() {
+        let path = std::env::temp_dir().join(format!("plainstats-segments-{}.db", std::process::id()));
+        let database = Database::open(path.to_str().unwrap()).unwrap();
+        for query in [
+            format!("SELECT user, session FROM events WHERE {IS_COUNTED}"),
+            format!("SELECT received_at, user, {IN_SEGMENT} FROM events WHERE {IN_RANGE} AND name = 'A'"),
+        ] {
+            let mut statement = database
+                .connection
+                .prepare(&format!("EXPLAIN QUERY PLAN {query}"))
+                .unwrap();
+            let plan: Vec<String> = statement
+                .raw_query()
+                .mapped(|row| row.get(3))
+                .collect::<Result<_, _>>()
+                .unwrap();
+            let plan = plan.join(", ");
+            assert!(plan.contains("COVERING INDEX events_for_overview"), "{plan}");
+        }
+        drop(database);
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+    }
 
     #[test]
     fn only_old_databases_with_events_lack_indexes() {

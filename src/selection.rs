@@ -1,9 +1,10 @@
 //! Which events a page counts. All days are in UTC.
 
+use form_urlencoded::Serializer;
 use serde::Deserialize;
 
 use crate::{
-    db::{DAY, Range, RegisteredApp},
+    db::{DAY, Range, RegisteredApp, Segment},
     web::now,
 };
 
@@ -17,6 +18,9 @@ pub struct Parameters {
     app: String,
     mode: String,
     days: String,
+    version: String,
+    platform: String,
+    model: String,
 }
 
 #[derive(Clone)]
@@ -27,7 +31,47 @@ pub struct Selection {
     pub is_test: bool,
     /// Including today.
     pub days: i64,
+    pub segment: Segment,
     now: i64,
+}
+
+impl Segment {
+    pub fn is_everyone(&self) -> bool {
+        self.pairs().next().is_none()
+    }
+
+    /// The rest of a link that keeps it.
+    pub fn query(&self) -> String {
+        let query = Serializer::new(String::new()).extend_pairs(self.pairs()).finish();
+        if query.is_empty() { query } else { format!("&{query}") }
+    }
+
+    /// Such as "version 1.2 · iOS".
+    pub fn label(&self) -> String {
+        let values: Vec<_> = self
+            .pairs()
+            .map(|(key, value)| match key {
+                // A number alone could be anything.
+                "version" => format!("version {value}"),
+                _ => value.to_owned(),
+            })
+            .collect();
+        if values.is_empty() {
+            "all users".into()
+        } else {
+            values.join(" · ")
+        }
+    }
+
+    fn pairs(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("version", &self.version),
+            ("platform", &self.platform),
+            ("model", &self.model),
+        ]
+        .into_iter()
+        .filter_map(|(key, value)| Some((key, value.as_deref()?)))
+    }
 }
 
 impl Selection {
@@ -37,6 +81,11 @@ impl Selection {
             app: parameters.app,
             is_test: parameters.mode == "test",
             days: days.unwrap_or(DEFAULT_PERIOD),
+            segment: Segment {
+                version: chosen(parameters.version),
+                platform: chosen(parameters.platform),
+                model: chosen(parameters.model),
+            },
             now: now(),
         }
     }
@@ -65,6 +114,7 @@ impl Selection {
             is_test: self.is_test,
             from: self.first_day() * DAY,
             to: (self.today() + 1) * DAY,
+            segment: self.segment.clone(),
         }
     }
 
@@ -83,6 +133,10 @@ impl Selection {
             ..range.clone()
         }
     }
+}
+
+fn chosen(value: String) -> Option<String> {
+    Some(value).filter(|value| !value.is_empty())
 }
 
 /// Such as "+12%" or "0%", or `None` if there was nothing before.

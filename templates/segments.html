@@ -1,0 +1,9 @@
+{% for group in groups %}
+<p class="px-3 pt-3 pb-1 text-xs text-muted" id="segment-{{ loop.index }}">{{ group.title }}</p>
+<div role="group" aria-labelledby="segment-{{ loop.index }}">
+  <a href="{{ group.link_to_any }}"{% if group.is_any %} aria-current="true"{% endif %}>{{ group.any }}</a>
+  {% for option in group.options %}<a href="{{ option.link }}" data-option{% if option.is_chosen %} aria-current="true"{% endif %}><span class="mr-auto">{{ option.label }}</span><span class="font-normal text-muted tabular-nums"><span class="sr-only">Users: </span>{{ option.users }}</span></a>
+  {% endfor %}
+</div>
+{% endfor %}
+{% if groups.is_empty() %}<p class="px-3 py-2 text-muted">The events have no versions, platforms or devices.</p>{% endif %}

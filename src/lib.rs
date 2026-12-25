@@ -18,6 +18,7 @@ pub mod login;
 pub mod overview;
 pub mod remember;
 pub mod retention;
+pub mod segments;
 pub mod selection;
 pub mod updates;
 pub mod volume;
@@ -189,6 +190,7 @@ pub fn router(app: App) -> Router {
     let dashboard = filtered
         .route("/breakdown", get(event_page::breakdown))
         .route("/highlights", get(highlights::show))
+        .route("/segments", get(segments::show))
         .route("/rows", get(web::rows))
         .route("/apps", get(apps::list).post(apps::create))
         .route("/apps/check", get(app_form::check))

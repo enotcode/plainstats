@@ -3,16 +3,20 @@
       <details class="menu" name="filter">
         <summary aria-label="Mode: {% if is_test %}test{% else %}production{% endif %} events">{% if is_test %}test{% else %}production{% endif %} events</summary>
         <div>
-          <a href="?app={{ app|urlencode }}&amp;mode=production&amp;days={{ days }}{{ self.view() }}"{% if !is_test %} aria-current="true"{% endif %}>production events</a>
-          <a href="?app={{ app|urlencode }}&amp;mode=test&amp;days={{ days }}{{ self.view() }}"{% if is_test %} aria-current="true"{% endif %}>test events</a>
+          <a href="?app={{ app|urlencode }}&amp;mode=production&amp;days={{ days }}{{ segment.query() }}{{ self.view() }}"{% if !is_test %} aria-current="true"{% endif %}>production events</a>
+          <a href="?app={{ app|urlencode }}&amp;mode=test&amp;days={{ days }}{{ segment.query() }}{{ self.view() }}"{% if is_test %} aria-current="true"{% endif %}>test events</a>
         </div>
       </details>
       <div class="flex items-baseline gap-2">last
         <details class="menu" name="filter">
           <summary aria-label="Period: {{ days }} days">{{ days }} days</summary>
           <div>
-            {% for period in PERIODS %}<a href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ period }}{{ self.view() }}"{% if period == days %} aria-current="true"{% endif %}>{{ period }} days</a>
+            {% for period in PERIODS %}<a href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ period }}{{ segment.query() }}{{ self.view() }}"{% if period == days %} aria-current="true"{% endif %}>{{ period }} days</a>
             {% endfor %}
           </div>
         </details>
       </div>
+      <details class="menu" name="filter" hx-get="/segments?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}{{ self.view() }}" hx-trigger="toggle once" hx-target="find [data-options]" hx-swap="innerHTML">
+        <summary aria-label="Users: {{ segment.label() }}"><span class="min-w-0 truncate">{{ segment.label() }}</span></summary>
+        <div data-options><p class="px-3 py-2 text-muted" role="status" data-status>Counting versions, platforms and devices…</p></div>
+      </details>

@@ -15,7 +15,7 @@
               {% for row in block.rows %}
               <tr class="border-t border-line" data-value>
                 <th class="cell text-left font-semibold wrap-anywhere">
-                  {% if let Some(event) = row.event %}<a class="-my-2 block py-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent" href="/event?name={{ event }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">{% endif %}{{ row.label }}
+                  {% if let Some(event) = row.event %}<a class="-my-2 block py-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent" href="/event?name={{ event }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">{% endif %}{{ row.label }}
                   <svg class="mt-1.5 block h-1 w-full" aria-hidden="true"><rect class="fill-accent" width="{{ row.share }}%" height="4" rx="2"/></svg>{% if row.event.is_some() %}</a>{% endif %}
                 </th>
                 <td class="cell align-top">{{ row.users }}</td>

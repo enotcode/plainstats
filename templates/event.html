@@ -9,14 +9,14 @@
   <script src="{{ crate::assets::url("event.js") }}" defer></script>
   <script src="{{ crate::assets::url("counting.js") }}" defer></script>
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
-{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Overview</a>
-          <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}" aria-current="page">Events</a>
-          <a class="nav" href="/retention?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Retention</a>
+{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Overview</a>
+          <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}" aria-current="page">Events</a>
+          <a class="nav" href="/retention?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Retention</a>
           <a class="nav" href="/live?app={{ app|urlencode }}">Live</a>
           <a class="nav" href="/apps">My apps</a>
           <a class="nav" href="/backups">Backups</a>{% endblock %}
 {% block content %}
-    <a class="group inline-flex items-center gap-2.5 text-sm text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{% if is_from_sdk %}&amp;from=sdk{% endif %}"><span class="size-2 rotate-45 border-b-2 border-l-2 border-accent" aria-hidden="true"></span>All events</a>
+    <a class="group inline-flex items-center gap-2.5 text-sm text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}{% if is_from_sdk %}&amp;from=sdk{% endif %}"><span class="size-2 rotate-45 border-b-2 border-l-2 border-accent" aria-hidden="true"></span>All events</a>
     <div class="mt-3 flex flex-wrap items-baseline gap-x-5 gap-y-1">
       <h1 class="text-2xl font-semibold tracking-tight wrap-anywhere sm:text-3xl">{{ title }}</h1>
       <a class="link text-sm" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;name={{ name }}">Show the latest in Live</a>
@@ -40,7 +40,7 @@
       {% endfor %}
     </div>
     {% include "days.html" %}
-    <section id="breakdown" class="mt-14" hx-get="/breakdown?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;by={{ by }}&amp;order={% if by_value %}value{% endif %}" hx-trigger="load" hx-swap="outerHTML">
+    <section id="breakdown" class="mt-14" hx-get="/breakdown?name={{ name }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}&amp;by={{ by }}&amp;order={% if by_value %}value{% endif %}" hx-trigger="load" hx-swap="outerHTML">
       <h2 class="text-lg font-semibold">Breakdown</h2>
       <p class="mt-3 text-muted" role="status" data-status>Counting…</p>
     </section>

@@ -9,8 +9,8 @@
   <script src="{{ crate::assets::url("counting.js") }}" defer></script>
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/" aria-current="page">Overview</a>
-          <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Events</a>
-          <a class="nav" href="/retention?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Retention</a>
+          <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Events</a>
+          <a class="nav" href="/retention?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Retention</a>
           <a class="nav" href="/live?app={{ app|urlencode }}">Live</a>
           <a class="nav" href="/apps">My apps</a>
           <a class="nav" href="/backups">Backups</a>{% endblock %}
@@ -49,7 +49,7 @@
       {% endfor %}
     </div>
     {% include "days.html" %}
-    <section id="highlights" class="mt-14" hx-get="/highlights?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}" hx-trigger="load" hx-swap="outerHTML">
+    <section id="highlights" class="mt-14" hx-get="/highlights?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}" hx-trigger="load" hx-swap="outerHTML">
       <p class="text-muted" role="status" data-status>Counting versions, platforms, devices and events…</p>
     </section>
     {% endif %}

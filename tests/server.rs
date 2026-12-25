@@ -1989,3 +1989,125 @@ async fn about_leads_to_a_new_version() {
     updates::compare(&manifest("0.0.1")).unwrap();
     assert!(!open(&server, "/").await.contains("update-dot"), "older");
 }
+
+/// An event with a version, a platform and a model.
+fn sent_by(user: &str, device: [&str; 3], ago: Duration) -> Value {
+    let mut event = played(user, "S", ago);
+    event["TelemetryDeck.AppInfo.version"] = json!(device[0]);
+    event["TelemetryDeck.Device.platform"] = json!(device[1]);
+    event["TelemetryDeck.Device.modelName"] = json!(device[2]);
+    event
+}
+
+#[tokio::test]
+async fn pages_can_be_limited_to_a_part_of_the_users() {
+    let server = server();
+    let batch = json!([
+        sent_by("anna", ["1.0", "iOS", "iPhone 17"], Duration::days(1)),
+        sent_by("anna", ["1.1 & more", "iOS", "iPhone 17"], Duration::ZERO),
+        sent_by("ben", ["1.1 & more", "Android", "Pixel"], Duration::ZERO),
+        sent_by("carl", ["1.0", "Android", "Pixel"], Duration::ZERO),
+        played("dora", "S", Duration::ZERO),
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+
+    let users = async |query: &str| totals(&open(&server, &format!("/?{query}")).await)[0].clone();
+    assert_eq!(users("").await, "4");
+    assert_eq!(users("version=1.0").await, "2");
+    assert_eq!(users("version=1.1+%26+more").await, "2");
+    assert_eq!(users("platform=iOS").await, "1");
+    assert_eq!(users("platform=Android&version=1.0").await, "1");
+    assert_eq!(users("model=Pixel").await, "2");
+    assert_eq!(
+        listed(&open(&server, "/events?version=1.0").await),
+        [["Level.done", "2", "–", "2"]]
+    );
+    let event = open(&server, "/event?name=Level.done&platform=iOS").await;
+    assert_eq!(totals(&event)[..1], ["2"]);
+    let breakdown = open(
+        &server,
+        "/breakdown?name=Level.done&platform=iOS&by=TelemetryDeck.AppInfo.version",
+    );
+    assert_eq!(broken_down(&breakdown.await).len(), 2);
+    let top = open(&server, "/highlights?platform=Android").await;
+    assert_eq!(highlights(&top)[2].1, [["Pixel", "2", "100.0%"]]);
+
+    // The other links keep it, but versions of one app say nothing about another one.
+    let page = open(&server, "/?app=ABC&version=1.1+%26+more").await;
+    let page = page.replace("&#38;", "&").replace("&amp;", "&");
+    for link in [
+        "/events?app=ABC",
+        "/retention?app=ABC",
+        "?app=ABC",
+        "/highlights?app=ABC",
+    ] {
+        let link = format!("\"{link}&mode=production&days=30&version=1.1+%26+more\"");
+        assert!(page.contains(&link), "{link}");
+    }
+    assert!(page.contains("\"?app=OTHER&mode=production&days=30\""));
+
+    let page = open(&server, "/?version=9").await;
+    assert!(page.contains("No events with version 9 in the last 30 days") && page.contains("Show all users"));
+}
+
+#[tokio::test]
+async fn the_menu_lists_what_can_be_chosen() {
+    let server = server();
+    let batch = json!([
+        sent_by("anna", ["1.0", "iOS", "iPhone 17"], Duration::ZERO),
+        sent_by("anna", ["1.1", "iOS", "iPhone 17"], Duration::ZERO),
+        sent_by("ben", ["1.1", "Android", "<b>"], Duration::ZERO),
+        sent_by("carl", ["1.1", "", ""], Duration::ZERO),
+        event("Test"),
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+    let options = |html: &str| -> Vec<String> {
+        let texts = html.split(" data-option").skip(1).map(|part| {
+            let part = part.split_once("</a>").unwrap().0;
+            let label = part.split("mr-auto\">").nth(1).unwrap().split_once('<').unwrap().0;
+            let users = part.rsplit("</span>").nth(1).unwrap();
+            format!("{label} {users}")
+        });
+        texts.collect()
+    };
+
+    let menu = open(&server, "/segments?app=ABC&from=sdk").await;
+    assert_eq!(
+        options(&menu),
+        ["Android 1", "iOS 1", "1.1 3", "1.0 1", "&#60;b&#62; 1", "iPhone 17 1"]
+    );
+    assert!(menu.contains("\"?app=ABC&#38;from=sdk&#38;version=1.1\""), "{menu}");
+
+    // The numbers are those after the choice, so only the other values limit them.
+    let menu = open(&server, "/segments?platform=iOS").await;
+    assert_eq!(options(&menu), ["Android 1", "iOS 1", "1.0 1", "1.1 1", "iPhone 17 1"]);
+    let menu = open(&server, "/segments?mode=test").await;
+    assert!(menu.contains("The events have no versions"));
+    let menu = open(&server, "/segments?mode=test&version=1.0").await;
+    assert!(menu.contains("any version"), "it can still be removed");
+}
+
+#[tokio::test]
+async fn retention_is_about_the_version_of_the_install() {
+    let server = server();
+    let install = |user: &str, version: &str, ago: Duration| {
+        let mut event = sent_by(user, [version, "iOS", "iPhone 17"], ago);
+        event["type"] = json!("TelemetryDeck.Acquisition.newInstallDetected");
+        event
+    };
+    let days = Duration::days;
+    let batch = json!([
+        install("anna", "1.0", days(5)),
+        // Updated before coming back.
+        sent_by("anna", ["1.1", "iOS", "iPhone 17"], days(4)),
+        install("ben", "1.0", days(5)),
+        // Not the first install.
+        install("ben", "1.1", days(3)),
+        install("carl", "1.1", days(5)),
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+    let next_day = async |query: &str| retention(&open(&server, &format!("/retention?{query}")).await)[0].clone();
+    assert_eq!(next_day("").await, "33.3% 1 of 3");
+    assert_eq!(next_day("version=1.0").await, "50.0% 1 of 2");
+    assert_eq!(next_day("version=1.1").await, "0.0% 0 of 1");
+}

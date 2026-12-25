@@ -8,7 +8,7 @@ use axum::{
 
 use crate::{
     App,
-    db::{Cohort, DAY, Range, RegisteredApp},
+    db::{Cohort, DAY, Range, RegisteredApp, Segment},
     overview::{day_label, grouped},
     selection::{PERIODS, Parameters, Selection},
     web::{app_name, app_with_keys, has_events, respond},
@@ -62,6 +62,7 @@ struct RetentionPage {
     app: String,
     is_test: bool,
     days: i64,
+    segment: Segment,
     totals: [Total; 3],
     /// The newest first, without those that have no new users.
     weeks: Vec<Week>,
@@ -120,6 +121,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
             app: selection.app,
             is_test: selection.is_test,
             days: selection.days,
+            segment: selection.segment,
             totals: totals(&cohorts, first_day, today),
             weeks: weeks(&cohorts, today),
             has_events_in_period,

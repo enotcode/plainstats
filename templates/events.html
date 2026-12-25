@@ -2,11 +2,14 @@
 {% import "empty.html" as empty %}
 {% import "icon.html" as icon %}
 {% block title %}Events{% endblock %}
-{% block head %}<script src="{{ crate::assets::url("filters.js") }}" defer></script>
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
+  <script src="{{ crate::assets::url("counting.js") }}" defer></script>
+  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>
+  <script src="{{ crate::assets::url("filters.js") }}" defer></script>
   <script src="{{ crate::assets::url("events.js") }}" defer></script>{% endblock %}
-{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Overview</a>
+{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Overview</a>
           <a class="nav" href="/events" aria-current="page">Events</a>
-          <a class="nav" href="/retention?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Retention</a>
+          <a class="nav" href="/retention?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Retention</a>
           <a class="nav" href="/live?app={{ app|urlencode }}">Live</a>
           <a class="nav" href="/apps">My apps</a>
           <a class="nav" href="/backups">Backups</a>{% endblock %}
@@ -23,8 +26,8 @@
     {% else %}
     <div class="mt-10 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 sm:mt-14">
       <nav class="flex gap-6" aria-label="Sent by">
-        <a class="tab" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;from=app"{% if !from_sdk %} aria-current="true"{% endif %}>Your events <span class="font-normal text-muted tabular-nums">{{ own_count }}</span></a>
-        <a class="tab" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}&amp;from=sdk"{% if from_sdk %} aria-current="true"{% endif %}>Sent by the SDK <span class="font-normal text-muted tabular-nums">{{ sdk_count }}</span></a>
+        <a class="tab" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}&amp;from=app"{% if !from_sdk %} aria-current="true"{% endif %}>Your events <span class="font-normal text-muted tabular-nums">{{ own_count }}</span></a>
+        <a class="tab" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}&amp;from=sdk"{% if from_sdk %} aria-current="true"{% endif %}>Sent by the SDK <span class="font-normal text-muted tabular-nums">{{ sdk_count }}</span></a>
       </nav>
       {% if !rows.is_empty() %}
       <input class="field mt-0 sm:w-64" type="search" placeholder="Find an event" aria-label="Find an event" autocomplete="off" spellcheck="false" data-search hidden>
@@ -47,7 +50,7 @@
           {% for row in rows %}
           <tr class="border-t border-line" data-event="{{ row.name }}">
             <th class="cell text-left font-semibold wrap-anywhere">
-              <a class="-my-2 block py-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent" href="/event?name={{ row.name_in_link }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">{{ row.name }}
+              <a class="-my-2 block py-2 hover:text-accent focus-visible:outline-2 focus-visible:outline-accent" href="/event?name={{ row.name_in_link }}&amp;app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">{{ row.name }}
                 <svg class="mt-1.5 block h-1 w-full" aria-hidden="true"><rect class="fill-accent" width="{{ row.share }}%" height="4" rx="2"/></svg>
               </a>
             </th>

@@ -2,9 +2,12 @@
 {% import "empty.html" as empty %}
 {% import "icon.html" as icon %}
 {% block title %}Retention{% endblock %}
-{% block head %}<script src="{{ crate::assets::url("filters.js") }}" defer></script>{% endblock %}
-{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Overview</a>
-          <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}">Events</a>
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
+  <script src="{{ crate::assets::url("counting.js") }}" defer></script>
+  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>
+  <script src="{{ crate::assets::url("filters.js") }}" defer></script>{% endblock %}
+{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Overview</a>
+          <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Events</a>
           <a class="nav" href="/retention" aria-current="page">Retention</a>
           <a class="nav" href="/live?app={{ app|urlencode }}">Live</a>
           <a class="nav" href="/apps">My apps</a>
@@ -63,7 +66,7 @@
         </tbody>
       </table>
     </div>
-    <p class="mt-8 max-w-prose text-sm text-muted">Someone came back if the app sent an event exactly 1, 7 or 30 days after the day of the install, not only in between. The numbers at the top are for the days to come back in the last {{ days }} days. Users only count once that day is over, so new weeks have fewer of them or none yet. Weeks begin on Monday, and days are in UTC.</p>
+    <p class="mt-8 max-w-prose text-sm text-muted">Someone came back if the app sent an event exactly 1, 7 or 30 days after the day of the install, not only in between. The numbers at the top are for the days to come back in the last {{ days }} days. Users only count once that day is over, so new weeks have fewer of them or none yet. Weeks begin on Monday, and days are in UTC.{% if !segment.is_everyone() %} The version, platform and device are those of the install: someone who came back with a newer version counts too.{% endif %}</p>
     {% endif %}
     {% endif %}
 {% endblock %}

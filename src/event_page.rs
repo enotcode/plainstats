@@ -9,7 +9,7 @@ use serde::Deserialize;
 
 use crate::{
     App,
-    db::{Breakdown, NumberSummary, RegisteredApp, ValueCounts},
+    db::{Breakdown, NumberSummary, RegisteredApp, Segment, ValueCounts},
     event::is_valid_name,
     events::SDK_PREFIX,
     overview::{DayView, Total, grouped, rows, total},
@@ -63,6 +63,7 @@ struct EventPage {
     app: String,
     is_test: bool,
     days: i64,
+    segment: Segment,
     totals: [Total; 2],
     /// The newest first. Empty if there are no events.
     rows: Vec<DayView<2>>,
@@ -125,6 +126,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
             apps,
             is_test: selection.is_test,
             days: selection.days,
+            segment: selection.segment.clone(),
             totals: [
                 total("Count", count, previous[0], selection.days),
                 total("Users", users, previous[1], selection.days),
@@ -157,6 +159,7 @@ struct BreakdownPart {
     app: String,
     is_test: bool,
     days: i64,
+    segment: Segment,
     /// Empty if there are no parameters.
     by: String,
     parameters: Vec<String>,
@@ -220,6 +223,7 @@ pub async fn breakdown(
             app: selection.app,
             is_test: selection.is_test,
             days: selection.days,
+            segment: selection.segment,
             by,
             parameters,
             by_value,

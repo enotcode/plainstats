@@ -11,7 +11,7 @@ use time::{OffsetDateTime, macros::format_description};
 
 use crate::{
     App,
-    db::{DAY, RegisteredApp},
+    db::{DAY, RegisteredApp, Segment},
     selection::{PERIODS, Parameters, Selection, change},
     web::{app_name, app_with_keys, has_events, respond},
 };
@@ -40,6 +40,7 @@ struct OverviewPage {
     app: String,
     is_test: bool,
     days: i64,
+    segment: Segment,
     totals: [Total; 3],
     /// Weekly and monthly active users.
     active: [Total; 2],
@@ -110,6 +111,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
             app: selection.app,
             is_test,
             days,
+            segment: selection.segment,
             totals: [
                 total("Users", totals.users, previous.users, days),
                 total("Sessions", totals.sessions, previous.sessions, days),

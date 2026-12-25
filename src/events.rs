@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::{
     App,
-    db::{EventCounts, RegisteredApp},
+    db::{EventCounts, RegisteredApp, Segment},
     overview::grouped,
     selection::{PERIODS, Parameters, Selection, change},
     web::{NO_NAME, app_name, app_with_keys, has_events, respond},
@@ -48,6 +48,7 @@ struct EventsPage {
     app: String,
     is_test: bool,
     days: i64,
+    segment: Segment,
     from_sdk: bool,
     /// How many different events there are.
     own_count: usize,
@@ -108,6 +109,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
             app: selection.app,
             is_test: selection.is_test,
             days: selection.days,
+            segment: selection.segment,
             from_sdk,
             own_count,
             sdk_count,

@@ -10,7 +10,7 @@ use axum::{
 
 use crate::{
     App,
-    db::EventCounts,
+    db::{EventCounts, Segment},
     events::is_from_sdk,
     overview::grouped,
     selection::{Parameters, Selection},
@@ -41,6 +41,7 @@ struct HighlightsPart {
     app: String,
     is_test: bool,
     days: i64,
+    segment: Segment,
     /// Without those that have nothing to list.
     blocks: Vec<Block>,
 }
@@ -96,6 +97,7 @@ pub async fn show(State(app): State<App>, Query(parameters): Query<Parameters>) 
             app: selection.app,
             is_test: selection.is_test,
             days: selection.days,
+            segment: selection.segment,
             blocks,
         }
     }))
