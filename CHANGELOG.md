@@ -6,6 +6,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Added
 
+- A dot on the **About** button shows that there is a new version, and **About** links to its release page. For this, the server asks GitHub once a day. `PLAINSTATS_UPDATE_CHECK=false` turns that off.
 - The overview shows weekly and monthly active users: how many used your apps in the last 7 and 30 days, whatever period is selected.
 - **Retention:** a new page shows how many new users came back the next day, after 7 days and after 30 days, in total and for each week of installs.
 - **Backups** shows how much space the database takes, and how much of it is empty, for example after an app was deleted.

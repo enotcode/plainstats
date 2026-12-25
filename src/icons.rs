@@ -98,7 +98,7 @@ impl StoreApp {
     }
 }
 
-fn get(url: &str, limit: u64) -> Result<Vec<u8>, ureq::Error> {
+pub(crate) fn get(url: &str, limit: u64) -> Result<Vec<u8>, ureq::Error> {
     let mut response = AGENT.get(url).call()?;
     response.body_mut().with_config().limit(limit).read_to_vec()
 }

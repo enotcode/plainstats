@@ -12,7 +12,7 @@ use axum::{
 use plainstats::{
     App, Config, backups,
     db::{self, AppDetails, Database},
-    router,
+    router, updates,
 };
 use serde_json::{Value, json};
 use time::{Duration, OffsetDateTime, format_description::well_known::Rfc3339};
@@ -25,6 +25,7 @@ fn config(database: &str, password: &str) -> Config {
         user: "me".into(),
         password: password.into(),
         rate_limit: 600,
+        update_check: false,
     }
 }
 
@@ -1959,4 +1960,32 @@ async fn wrong_passwords_are_limited_per_address() {
     assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
     assert!(page.contains("Too many wrong attempts"));
     assert_eq!(attempt("secret", "2.2.2.2").await.0, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn about_leads_to_a_new_version() {
+    let server = server();
+    let manifest = |version: &str| format!("[package]\nname = \"plainstats\"\nversion = \"{version}\"\n");
+    let link = "/releases/tag/v99.10.0\"";
+
+    updates::compare(&manifest(env!("CARGO_PKG_VERSION"))).unwrap();
+    let page = open(&server, "/").await;
+    assert!(
+        !page.contains("update-dot") && !page.contains("/releases/"),
+        "up to date"
+    );
+
+    updates::compare(&manifest("99.10.0")).unwrap();
+    let page = open(&server, "/").await;
+    assert!(page.contains("update-dot") && page.contains(link));
+    assert!(updates::compare("404: Not Found").is_err());
+    assert!(open(&server, "/").await.contains(link), "still known after a failure");
+    let (_, login) = send(&server, Request::get("/login").body(Body::empty()).unwrap()).await;
+    assert!(
+        !login.contains("update-dot") && !login.contains(link),
+        "only after the login"
+    );
+
+    updates::compare(&manifest("0.0.1")).unwrap();
+    assert!(!open(&server, "/").await.contains("update-dot"), "older");
 }

@@ -127,6 +127,19 @@
   }
 }
 
+/* Blinks a few times, then stays: something that never stops distracts from the numbers. */
+@media (prefers-reduced-motion: no-preference) {
+  .update-dot {
+    animation: blink 1s ease-in-out 4;
+  }
+}
+
+@keyframes blink {
+  50% {
+    opacity: 0;
+  }
+}
+
 /* Added to the charts by assets/overview.js. */
 .chart-band,
 .chart-tip {

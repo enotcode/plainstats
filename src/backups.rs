@@ -921,6 +921,7 @@ mod tests {
             user: "me".into(),
             password: "secret".into(),
             rate_limit: 0,
+            update_check: false,
         })
         .unwrap()
     }

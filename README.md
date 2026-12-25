@@ -109,6 +109,8 @@ IPv6 addresses count per /64 network. The addresses are only kept in memory. Thi
 
 ### Update
 
+If there is a new version, a dot appears on the **About** button in the header, and **About** links to its release page. Plainstats does not update itself.
+
 1. Read the [changelog](CHANGELOG.md) from your version on: it says if you have to change something. Since 0.2.1, **About** in the header shows your version.
 2. Make a backup under **Backups** and download it. The daily one can be almost a day old.
 3. Install the new version. With a hosting panel, deploy again. With Docker Compose:
@@ -188,6 +190,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 | `PLAINSTATS_ADDRESS` | `127.0.0.1:8080` | Address and port to listen on |
 | `PLAINSTATS_DATABASE` | `plainstats.db` | Path of the SQLite file |
 | `PLAINSTATS_RATE_LIMIT` | `600` | Batches of events per minute that one address can send, `0` for no limit |
+| `PLAINSTATS_UPDATE_CHECK` | `true` | Ask GitHub every day whether there is a new version, `false` to turn it off |
 
 ## Before you put it on the internet
 
@@ -199,7 +202,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 
 - Events are only accepted from apps you have added. They are recognized by their app ID. Others are answered with status 404, for which SDKs may drop the events.
 - The namespace of an app groups it with others in the dashboard. You can change it at any time: events from released versions with the old one are still accepted.
-- If the store page of an app is in the App Store or Google Play, the server gets the icon from there. It does not connect to other servers.
+- If the store page of an app is in the App Store or Google Play, the server gets the icon from there. Once a day, it also asks GitHub for the latest version of Plainstats, without sending anything about you or your apps. You can turn that off with `PLAINSTATS_UPDATE_CHECK`. It does not connect to other servers.
 - A login lasts 30 days. Changing the user name or password ends all of them.
 - Deleting an app deletes its events too. With millions of them, this takes some minutes in the background.
 - A million events take around 2 GB, depending on their parameters. With 5 million, the overview of a year takes a few seconds. Only the breakdown of a frequent event over a long period can take a minute or more: it reads all of these events from the disk.

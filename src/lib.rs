@@ -19,6 +19,7 @@ pub mod overview;
 pub mod remember;
 pub mod retention;
 pub mod selection;
+pub mod updates;
 pub mod volume;
 pub mod web;
 
@@ -239,6 +240,7 @@ mod tests {
             user: "me".into(),
             password: "secret".into(),
             rate_limit: 0,
+            update_check: false,
         })
         .unwrap();
         let all = MAX_SMALL_BATCH_BYTES as u32;
@@ -271,6 +273,7 @@ mod tests {
             user: "me".into(),
             password: "secret".into(),
             rate_limit: 0,
+            update_check: false,
         })
         .unwrap();
 
@@ -324,6 +327,7 @@ mod tests {
             user: "me".into(),
             password: "secret".into(),
             rate_limit: 0,
+            update_check: false,
         })
         .unwrap();
 
