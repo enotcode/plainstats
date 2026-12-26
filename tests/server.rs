@@ -2046,6 +2046,8 @@ async fn pages_can_be_limited_to_a_part_of_the_users() {
         assert!(page.contains(&link), "{link}");
     }
     assert!(page.contains("\"?app=OTHER&mode=production&days=30\""));
+    assert!(page.contains(" data-segment>version 1.1 & more</span>"));
+    assert!(!open(&server, "/?app=ABC").await.contains("data-segment"));
 
     let page = open(&server, "/?version=9").await;
     assert!(page.contains("No events with version 9 in the last 30 days") && page.contains("Show all users"));

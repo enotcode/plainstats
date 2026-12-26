@@ -185,6 +185,17 @@
   margin-right: 0.5rem;
 }
 
+/* On a phone it is as wide as the page and below all filters, so long names of devices fit. */
+@media (width < 40rem) {
+  .menu.segment-choice {
+    @apply static;
+  }
+
+  .menu.segment-choice > div {
+    @apply w-full max-w-none;
+  }
+}
+
 .menu.schedule-choice > summary {
   @apply gap-2;
 }

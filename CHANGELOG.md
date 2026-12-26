@@ -7,6 +7,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 ### Changed
 
 - Breakdowns of frequent events over long periods use less temporary space and run faster, especially when events have many parameters.
+- The menu for platforms, versions and devices is now called Filters and shows what is chosen next to it. On phones it is as wide as the page.
 - The bundled Caddy setup enables IPv6 on the Compose network. If you already use it, recreate the network as described in the README.
 
 ## [0.3.0]

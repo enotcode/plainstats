@@ -20,7 +20,7 @@
       <h1 class="text-2xl font-semibold tracking-tight wrap-anywhere sm:text-3xl">{{ title }}</h1>
       <a class="link text-sm" href="/live?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;name={{ name }}">Show the latest in Live</a>
     </div>
-    <div class="mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-2 text-lg font-semibold tracking-tight" role="group" aria-label="Filters">
+    <div class="relative mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-2 text-lg font-semibold tracking-tight" role="group" aria-label="Filters">
       {% include "filters.html" %}
     </div>
     {% if rows.is_empty() %}

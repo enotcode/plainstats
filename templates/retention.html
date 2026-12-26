@@ -17,7 +17,7 @@
     {% if apps.is_empty() %}
     {% include "no_apps.html" %}
     {% else %}
-    <div class="flex flex-wrap items-baseline gap-x-5 gap-y-2 text-2xl font-semibold tracking-tight sm:text-3xl" role="group" aria-label="Filters">
+    <div class="relative flex flex-wrap items-baseline gap-x-5 gap-y-2 text-2xl font-semibold tracking-tight sm:text-3xl" role="group" aria-label="Filters">
       {% include "filters.html" %}
     </div>
     {% if !has_events_in_period %}
