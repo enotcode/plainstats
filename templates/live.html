@@ -2,8 +2,7 @@
 {% import "empty.html" as empty %}
 {% import "icon.html" as icon %}
 {% block title %}Live events{% endblock %}
-{% block head %}<script src="{{ crate::assets::url("filters.js") }}" defer></script>
-  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
+{% block head %}  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}">Events</a>

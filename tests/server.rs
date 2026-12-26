@@ -404,7 +404,7 @@ async fn assets_get_a_new_address_with_every_version() {
     let (caching, page) = get("/login").await;
     assert_eq!(caching, "no-store, no-transform");
     let addresses: Vec<_> = page.split('"').filter(|text| text.starts_with("/assets/")).collect();
-    assert_eq!(addresses.len(), 4);
+    assert_eq!(addresses.len(), 5);
     for address in addresses {
         assert!(address.contains("?v="), "{address}");
         assert!(get(address).await.0.contains("immutable"), "{address}");

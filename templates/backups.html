@@ -7,7 +7,6 @@
           <a class="nav" href="/apps">My apps</a>
           <a class="nav" href="/backups" aria-current="page">Backups</a>{% endblock %}
 {% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
-  <script src="{{ crate::assets::url("filters.js") }}" defer></script>
   <script src="{{ crate::assets::url("apps.js") }}" defer></script>
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
 {% block content %}

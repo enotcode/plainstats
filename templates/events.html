@@ -5,7 +5,6 @@
 {% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
   <script src="{{ crate::assets::url("counting.js") }}" defer></script>
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>
-  <script src="{{ crate::assets::url("filters.js") }}" defer></script>
   <script src="{{ crate::assets::url("events.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Overview</a>
           <a class="nav" href="/events" aria-current="page">Events</a>
