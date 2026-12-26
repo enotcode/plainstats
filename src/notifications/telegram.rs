@@ -33,7 +33,7 @@ pub fn discover(token: &str) -> Result<String, String> {
         token,
         "getUpdates",
         "application/json",
-        br#"{"allowed_updates":["message"]}"#,
+        br#"{"offset":-100,"allowed_updates":["message"]}"#,
     )?;
     let chat = updates
         .as_array()

@@ -197,7 +197,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 
 Set `PLAINSTATS_NOTIFICATIONS=true` and restart Plainstats. With Docker Compose, run `docker compose up -d` to apply the change.
 
-1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and follow the prompts. Use a dedicated bot and paste its token into **Notifications**.
+1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and follow the prompts. Use a dedicated bot and paste its token into **Notifications**. Finding a chat discards older pending bot updates.
 2. Start a conversation with your bot or add it to a group and send it a command. Click **Find chat**. Check the suggested ID carefully, since anyone can message a public bot. You can also enter the numeric chat ID yourself, including the minus sign for a group.
 3. Click **Send test message** and check that it arrived in the intended chat. Choose a fixed UTC offset, enable daily or weekly delivery or both, and **Save settings**. Adjust the offset yourself when daylight saving time changes.
 

@@ -24,6 +24,14 @@ struct Schedule {
     pending: Option<i64>,
     error: String,
     retry: i64,
+    #[serde(default)]
+    delivery: Option<Delivery>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+struct Delivery {
+    photo: String,
+    captions: Vec<String>,
 }
 
 fn minutes(at: &str) -> Result<i64, String> {
@@ -246,16 +254,23 @@ async fn tick(
         let Some(end) = s.schedules[i].due(minute, s.offset, weekly.then_some(s.weekday)) else {
             continue;
         };
-        let report = app.read_slowly(move |db| report::build(db, end, weekly)).await?;
-        let (photo, captions) = blocking_result(move || {
-            let photo = chart::render(&report)?;
-            Ok((photo, report.captions))
-        })
-        .await?;
-        if s.schedules[i].pending != Some(end) {
+        if s.schedules[i].pending != Some(end) || s.schedules[i].delivery.is_none() {
+            let report = app.read_slowly(move |db| report::build(db, end, weekly)).await?;
+            let delivery = blocking_result(move || {
+                Ok(Delivery {
+                    photo: hex::encode(chart::render(&report)?),
+                    captions: report.captions,
+                })
+            })
+            .await?;
             s.schedules[i].part = 0;
             s.schedules[i].pending = Some(end);
+            s.schedules[i].delivery = Some(delivery);
+            save(app, &s).await?;
         }
+        let delivery = s.schedules[i].delivery.as_ref().unwrap();
+        let photo = hex::decode(&delivery.photo).map_err(|_| "Invalid saved notification image")?;
+        let captions = delivery.captions.clone();
         let total = captions.len();
         for (index, caption) in captions.into_iter().enumerate().skip(s.schedules[i].part) {
             let token = s.token.clone();
@@ -272,6 +287,8 @@ async fn tick(
             schedule.part = index + 1;
             if index + 1 == total {
                 schedule.sent = Some(end);
+                schedule.pending = None;
+                schedule.delivery = None;
             }
             save(app, &s).await?;
         }
@@ -291,6 +308,80 @@ pub async fn keep_schedule(app: App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn retry_keeps_the_original_report_after_apps_change() {
+        use crate::db::AppDetails;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        static CALLS: AtomicUsize = AtomicUsize::new(0);
+        let path = std::env::temp_dir().join(format!("delivery-parts-{}.db", getrandom::u64().unwrap()));
+        let app = App::new(crate::Config {
+            address: String::new(),
+            database: path.to_string_lossy().into(),
+            user: String::new(),
+            password: String::new(),
+            rate_limit: 0,
+            update_check: false,
+            notifications: true,
+        })
+        .unwrap();
+        app.write(|db| {
+            for i in 0..20 {
+                db.add_app(
+                    &format!("app{i}"),
+                    &AppDetails {
+                        name: format!("Application {i:02}"),
+                        namespace: "example".into(),
+                        store_url: String::new(),
+                    },
+                )?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let mut settings = Settings {
+            token: "123:bot".into(),
+            chat: "123".into(),
+            ..Default::default()
+        };
+        settings.schedules[0].since = Some(0);
+        save(&app, &settings).await.unwrap();
+        let minute = 100 * 1440 + 540;
+        CALLS.store(0, Ordering::SeqCst);
+        tick(&app, minute, |_, _, _, _| {
+            if CALLS.fetch_add(1, Ordering::SeqCst) == 0 {
+                Ok(())
+            } else {
+                Err("Offline".into())
+            }
+        })
+        .await
+        .unwrap();
+        let saved = load(&app).await.unwrap();
+        assert_eq!(saved.schedules[0].part, 1);
+        app.write(|db| {
+            for i in 0..20 {
+                db.delete_app(&format!("app{i}"), &format!("Application {i:02}"))?;
+            }
+            Ok(())
+        })
+        .await
+        .unwrap();
+        CALLS.store(0, Ordering::SeqCst);
+        tick(&app, minute + 5, |_, _, caption, _| {
+            assert!(caption.contains("Application"));
+            CALLS.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert!(CALLS.load(Ordering::SeqCst) > 0);
+        let saved = load(&app).await.unwrap();
+        assert_eq!(saved.schedules[0].sent, Some(100));
+        assert!(saved.schedules[0].delivery.is_none());
+        drop(app);
+        std::fs::remove_file(path).unwrap();
+    }
     #[tokio::test]
     async fn failed_delivery_is_retried_and_success_survives_restart() {
         let path = std::env::temp_dir().join(format!("delivery-{}.db", getrandom::u64().unwrap()));
