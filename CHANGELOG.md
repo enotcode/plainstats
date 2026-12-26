@@ -17,6 +17,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 - **Retention** can be filtered by version, platform and device even if some installs were sent without them. Before, the page only showed an error.
 - **Retention** does not count users as new if they install an app again after a longer time. Before, the numbers of the same week could change with the selected period.
+- Restoring a backup from the command line while the server runs does not lose events that arrive at the same moment.
 
 ## [0.3.1]
 

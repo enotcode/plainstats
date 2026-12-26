@@ -447,66 +447,19 @@ impl Database {
         Ok(true)
     }
 
-    /// Adds to a copy of this database what has changed since it was made, and gives the logins and the token for agents
-    /// of now to a prepared backup. Otherwise, those that were ended since the backup would be valid again.
-    pub fn catch_up(&mut self, saved: &str, prepared: &str) -> rusqlite::Result<()> {
-        self.connection.execute("ATTACH ?1 AS saved", [saved])?;
-        let result = self
-            .connection
-            .execute("ATTACH ?1 AS prepared", [prepared])
-            .and_then(|_| {
-                let transaction = self
-                    .connection
-                    .transaction_with_behavior(TransactionBehavior::Immediate)?;
-                // Events never change. They are only added, or deleted with their app.
-                transaction.execute_batch(
-                    "DELETE FROM saved.events
-                        WHERE app_id IN (SELECT id FROM saved.apps EXCEPT SELECT id FROM main.apps);
-                     INSERT INTO saved.events
-                        SELECT * FROM main.events WHERE id > (SELECT id FROM saved.event_sequence);
-                     DELETE FROM saved.event_sequence;
-                     INSERT INTO saved.event_sequence SELECT * FROM main.event_sequence;
-                     DELETE FROM saved.apps;
-                     INSERT INTO saved.apps SELECT * FROM main.apps;
-                     DELETE FROM saved.icons;
-                     INSERT INTO saved.icons SELECT * FROM main.icons;
-                     DELETE FROM saved.settings;
-                     INSERT INTO saved.settings SELECT * FROM main.settings;
-                     DELETE FROM saved.sessions;
-                     INSERT INTO saved.sessions SELECT * FROM main.sessions;
-                     DELETE FROM prepared.sessions;
-                     INSERT INTO prepared.sessions (hash, expires_at) SELECT hash, expires_at FROM main.sessions;",
-                )?;
-                transaction.execute("DELETE FROM prepared.settings WHERE key = ?1", [MCP_TOKEN])?;
-                transaction.execute(
-                    "INSERT INTO prepared.settings (key, value) SELECT key, value FROM main.settings WHERE key = ?1",
-                    [MCP_TOKEN],
-                )?;
-                transaction.commit()
-            });
-        // The connection is still needed, also after an error.
-        let _ = self.connection.execute_batch("DETACH prepared");
-        self.connection.execute_batch("DETACH saved")?;
-        result
-    }
-
     /// Replaces everything with the content of another database, or nothing if that fails.
-    /// Others can keep reading, also in other processes.
-    pub fn replace_with(&mut self, path: &str) -> rusqlite::Result<()> {
-        let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-        let started = Instant::now();
+    /// Others can keep reading, also in other processes, but nobody can write from before `prepare` runs until the end.
+    /// So what it saves is complete. It can still change the other database.
+    pub fn replace_with(&mut self, path: &str, prepare: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        let failed = |error: rusqlite::Error| error.to_string();
+        let source = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY).map_err(failed)?;
         {
-            let backup = Backup::new(&source, &mut self.connection)?;
+            let backup = Backup::new(&source, &mut self.connection).map_err(failed)?;
+            // The first step locks the database until the backup is dropped, even if it copies no pages.
+            finish_step(&backup, 0).map_err(failed)?;
+            prepare()?;
             // All pages at once are one transaction.
-            while backup.step(-1)? != StepResult::Done {
-                if started.elapsed() > RESTORE_PATIENCE {
-                    return Err(rusqlite::Error::SqliteFailure(
-                        rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
-                        Some("the database is in use".into()),
-                    ));
-                }
-                thread::sleep(Duration::from_millis(50));
-            }
+            finish_step(&backup, -1).map_err(failed)?;
         }
         // Now as large as the database. If a page is being read, SQLite uses the space again later.
         let _ = self
@@ -528,6 +481,57 @@ impl Database {
         }
         Ok(None)
     }
+}
+
+/// Waits for others that use one of the databases, but not forever.
+fn finish_step(backup: &Backup, pages: i32) -> rusqlite::Result<()> {
+    let started = Instant::now();
+    while matches!(backup.step(pages)?, StepResult::Busy | StepResult::Locked) {
+        if started.elapsed() > RESTORE_PATIENCE {
+            return Err(rusqlite::Error::SqliteFailure(
+                rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_BUSY),
+                Some("the database is in use".into()),
+            ));
+        }
+        thread::sleep(Duration::from_millis(50));
+    }
+    Ok(())
+}
+
+/// Adds to a copy of a database what has changed since it was made, and gives the logins and the token for agents
+/// of now to a prepared backup. Otherwise, those that were ended since the backup would be valid again.
+/// Only reads the database, so this also works while `replace_with` keeps others from writing.
+pub fn catch_up(database: &str, saved: &str, prepared: &str) -> rusqlite::Result<()> {
+    let mut connection = Connection::open_in_memory()?;
+    for (path, name) in [(database, "live"), (saved, "saved"), (prepared, "prepared")] {
+        connection.execute(&format!("ATTACH ?1 AS {name}"), [path])?;
+    }
+    let transaction = connection.transaction()?;
+    // Events never change. They are only added, or deleted with their app.
+    transaction.execute_batch(
+        "DELETE FROM saved.events
+            WHERE app_id IN (SELECT id FROM saved.apps EXCEPT SELECT id FROM live.apps);
+         INSERT INTO saved.events
+            SELECT * FROM live.events WHERE id > (SELECT id FROM saved.event_sequence);
+         DELETE FROM saved.event_sequence;
+         INSERT INTO saved.event_sequence SELECT * FROM live.event_sequence;
+         DELETE FROM saved.apps;
+         INSERT INTO saved.apps SELECT * FROM live.apps;
+         DELETE FROM saved.icons;
+         INSERT INTO saved.icons SELECT * FROM live.icons;
+         DELETE FROM saved.settings;
+         INSERT INTO saved.settings SELECT * FROM live.settings;
+         DELETE FROM saved.sessions;
+         INSERT INTO saved.sessions SELECT * FROM live.sessions;
+         DELETE FROM prepared.sessions;
+         INSERT INTO prepared.sessions (hash, expires_at) SELECT hash, expires_at FROM live.sessions;",
+    )?;
+    transaction.execute("DELETE FROM prepared.settings WHERE key = ?1", [MCP_TOKEN])?;
+    transaction.execute(
+        "INSERT INTO prepared.settings (key, value) SELECT key, value FROM live.settings WHERE key = ?1",
+        [MCP_TOKEN],
+    )?;
+    transaction.commit()
 }
 
 /// Runs queries on a connection of their own, so they can take long.

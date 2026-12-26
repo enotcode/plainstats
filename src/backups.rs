@@ -319,6 +319,8 @@ pub fn receive(database: &str, input: &mut impl Read) -> Result<Temporary, Strin
 
 /// What a restore needs, made without blocking anyone.
 struct Restore {
+    /// The path of the database.
+    database: String,
     /// The backup, ready to replace the database.
     prepared: Temporary,
     /// A copy of the current database.
@@ -345,23 +347,28 @@ impl Restore {
         db::back_up(database, current.path())
             .map_err(|error| format!("the current database could not be saved first: {error}"))?;
         Ok(Self {
+            database: database.to_owned(),
             prepared,
             current,
             directory,
         })
     }
 
-    /// Replaces the database, which must not be changed by others in the meantime. Returns the backup of what was
-    /// there before, with everything that was stored since the first step.
+    /// Replaces the database. Returns the backup of what was there before, with everything that was stored since the
+    /// first step. Others that want to write have to wait, also in other processes: what they store is either in this
+    /// backup or in the restored database.
     fn finish(self, database: &mut Database) -> Result<Backup, String> {
-        database
-            .catch_up(self.current.path(), self.prepared.path())
-            .map_err(|error| format!("the current database could not be saved first: {error}"))?;
         // Older backups are not deleted now: the restored one could be among them.
-        let saved = keep_file(&self.directory, &self.current, now(), Kind::Manual)?;
-        database
-            .replace_with(self.prepared.path())
-            .map_err(|error| error.to_string())?;
+        let mut saved = Backup {
+            time: now(),
+            kind: Kind::Manual,
+        };
+        database.replace_with(self.prepared.path(), || {
+            db::catch_up(&self.database, self.current.path(), self.prepared.path())
+                .map_err(|error| format!("the current database could not be saved first: {error}"))?;
+            saved = keep_file(&self.directory, &self.current, saved.time, saved.kind)?;
+            Ok(())
+        })?;
         Ok(saved)
     }
 }

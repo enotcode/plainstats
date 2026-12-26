@@ -1682,6 +1682,58 @@ fn restoring_replaces_an_open_database() {
 }
 
 #[test]
+fn restoring_loses_no_events_that_arrive_meanwhile() {
+    let path = new_place();
+    let copy = format!("{path}.copy");
+    let mut database = Database::open(&path).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    db::back_up(&path, &copy).unwrap();
+
+    // The server is another process, so it has a connection of its own.
+    let is_finished = std::sync::atomic::AtomicBool::new(false);
+    let confirmed = std::thread::scope(|scope| {
+        let server = scope.spawn(|| {
+            let mut confirmed = Vec::new();
+            while !is_finished.load(std::sync::atomic::Ordering::Relaxed) {
+                let name = format!("Event.{}", confirmed.len());
+                database.insert(&batch(&name)).unwrap();
+                confirmed.push(name);
+            }
+            confirmed
+        });
+        let restored: Vec<_> = (0..20).map(|_| backups::restore_file(&path, &copy)).collect();
+        is_finished.store(true, std::sync::atomic::Ordering::Relaxed);
+        for result in restored {
+            result.unwrap();
+        }
+        server.join().unwrap()
+    });
+
+    let directory = path.replace("/plainstats.db", "/backups");
+    let saved = backup_files(&path)
+        .into_iter()
+        .map(|file| format!("{directory}/{file}"));
+    let mut found = std::collections::HashSet::new();
+    for file in saved.chain([path.clone()]) {
+        let connection = rusqlite::Connection::open(file).unwrap();
+        let mut names = connection.prepare("SELECT name FROM events").unwrap();
+        found.extend(
+            names
+                .query_map([], |row| row.get::<_, String>(0))
+                .unwrap()
+                .map(Result::unwrap),
+        );
+    }
+    let lost: Vec<_> = confirmed.iter().filter(|name| !found.contains(*name)).collect();
+    assert!(
+        lost.is_empty(),
+        "{} of {} are lost: {lost:?}",
+        lost.len(),
+        confirmed.len()
+    );
+}
+
+#[test]
 fn users_stay_the_same_after_restoring_on_another_server() {
     let (old, new) = (new_place(), new_place());
     let mut database = Database::open(&old).unwrap();
