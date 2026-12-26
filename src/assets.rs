@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 const JAVASCRIPT: &str = "text/javascript; charset=utf-8";
 
 /// Name, content type and content.
-const ASSETS: [(&str, &str, &str); 13] = [
+const ASSETS: [(&str, &str, &str); 14] = [
     ("app-icon.svg", "image/svg+xml", include_str!("../assets/app-icon.svg")),
     ("app.css", "text/css; charset=utf-8", include_str!("../assets/app.css")),
     ("apps.js", JAVASCRIPT, include_str!("../assets/apps.js")),
@@ -22,6 +22,7 @@ const ASSETS: [(&str, &str, &str); 13] = [
     ("favicon.svg", "image/svg+xml", include_str!("../assets/favicon.svg")),
     ("filters.js", JAVASCRIPT, include_str!("../assets/filters.js")),
     ("htmx.js", JAVASCRIPT, include_str!("../assets/htmx.min.js")),
+    ("mobile-nav.js", JAVASCRIPT, include_str!("../assets/mobile-nav.js")),
     (
         "notifications.js",
         JAVASCRIPT,

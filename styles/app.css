@@ -33,6 +33,22 @@
   @apply -mb-px flex items-center border-b-2 border-transparent py-2.5 sm:py-4 text-muted hover:text-ink aria-[current=page]:border-accent aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:outline-accent;
 }
 
+.mobile-nav-more > summary {
+  @apply h-full border-transparent py-2.5 text-muted hover:text-ink;
+}
+
+.mobile-nav-more:has(a[aria-current="page"]) > summary {
+  @apply border-accent text-ink;
+}
+
+.mobile-nav-more > div {
+  @apply right-0 left-auto;
+}
+
+.mobile-nav-more a {
+  @apply m-0 border-0 py-2;
+}
+
 @utility tab {
   @apply border-b-2 border-transparent py-1 font-semibold text-muted hover:text-ink aria-[current=true]:border-accent aria-[current=true]:text-ink focus-visible:outline-2 focus-visible:outline-accent;
 }
