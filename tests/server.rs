@@ -98,8 +98,13 @@ async fn cookie(server: &Router) -> String {
 }
 
 async fn open(server: &Router, path: &str) -> String {
+    open_as(server, &cookie(server).await, path).await
+}
+
+/// The same for a login that is used several times.
+async fn open_as(server: &Router, cookie: &str, path: &str) -> String {
     let request = Request::get(path)
-        .header(header::COOKIE, cookie(server).await)
+        .header(header::COOKIE, cookie)
         .body(Body::empty())
         .unwrap();
     let (status, body) = send(server, request).await;
@@ -109,8 +114,12 @@ async fn open(server: &Router, path: &str) -> String {
 
 /// Submits a form of the dashboard. Returns the status and where it leads, or the page.
 async fn post(server: &Router, path: &str, form: &str) -> (StatusCode, String) {
+    post_as(server, &cookie(server).await, path, form).await
+}
+
+async fn post_as(server: &Router, cookie: &str, path: &str, form: &str) -> (StatusCode, String) {
     let request = Request::post(path)
-        .header(header::COOKIE, cookie(server).await)
+        .header(header::COOKIE, cookie)
         .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
         .header(header::HOST, "stats.example")
         .header(header::ORIGIN, "https://stats.example")
@@ -2264,23 +2273,28 @@ async fn notifications_are_optional_and_never_echo_the_token() {
     settings.notifications = true;
     let enabled = router(App::new(settings).unwrap());
     assert!(open(&enabled, "/backups").await.contains("href=\"/notifications\">"));
-    let page = open(&enabled, "/notifications").await;
+    let login = cookie(&enabled).await;
+    let page = open_as(&enabled, &login, "/notifications").await;
     assert!(page.contains("href=\"/notifications\" aria-current=\"page\""));
     assert!(page.contains(">Connect</button>") && !page.contains("Save schedule"));
 
     // A redirect, so loading the page again does not send the form again. The message is shown once.
-    let send = async |form: &str| post(&enabled, "/notifications", form).await;
+    let send = async |form: &str| post_as(&enabled, &login, "/notifications", form).await;
     let to = |path: &str| (StatusCode::SEE_OTHER, path.to_owned());
     let dialog = "/notifications?dialog=connection";
     assert_eq!(send("action=test&token=123%3Ahidden&chat=mine").await, to(dialog));
-    let page = open(&enabled, dialog).await;
+    let page = open_as(&enabled, &login, dialog).await;
     assert!(page.contains("Enter a numeric chat ID.") && page.contains("value=\"mine\""));
     assert!(page.contains("data-has-token") && !page.contains("123:hidden"));
-    assert!(!open(&enabled, dialog).await.contains("Enter a numeric chat ID."));
+    assert!(
+        !open_as(&enabled, &login, dialog)
+            .await
+            .contains("Enter a numeric chat ID.")
+    );
     let schedule = "action=schedule&daily=on&daily_time=08%3A30&weekly_time=12%3A00&weekday=2&offset=420";
     assert_eq!(send(schedule).await, to("/notifications"));
     assert!(
-        open(&enabled, "/notifications")
+        open_as(&enabled, &login, "/notifications")
             .await
             .contains("Connect Telegram first.")
     );
@@ -2294,26 +2308,67 @@ async fn notifications_are_optional_and_never_echo_the_token() {
         .save_setting("telegram", &saved.to_string())
         .unwrap();
     assert_eq!(send(schedule).await, to("/notifications"));
-    let page = open(&enabled, "/notifications").await;
+    let page = open_as(&enabled, &login, "/notifications").await;
     assert!(page.contains("Schedule saved.") && page.contains("name=\"daily\" checked"));
     assert!(page.contains("value=\"08:30\"") && page.contains("value=\"-123\"") && !page.contains("123:hidden"));
     assert!(!page.contains("aria-labelledby=\"connection-title\" closedby=\"any\" open"));
-    assert!(!open(&enabled, "/notifications").await.contains("Schedule saved."));
+    assert!(
+        !open_as(&enabled, &login, "/notifications")
+            .await
+            .contains("Schedule saved.")
+    );
 
     // What is wrong with a new connection is shown in the dialog, and the current one stays.
     assert_eq!(send("action=connect&token=wrong&chat=-456").await, to(dialog));
-    let page = open(&enabled, dialog).await;
+    let page = open_as(&enabled, &login, dialog).await;
     assert!(page.contains("Enter a valid bot token.") && page.contains("closedby=\"any\" open"));
-    assert!(open(&enabled, "/notifications").await.contains(">-123</span>"));
+    assert!(
+        open_as(&enabled, &login, "/notifications")
+            .await
+            .contains(">-123</span>")
+    );
 
     assert_eq!(send("action=disconnect").await, to("/notifications"));
-    assert!(open(&enabled, "/notifications").await.contains(">Connect</button>"));
+    assert!(
+        open_as(&enabled, &login, "/notifications")
+            .await
+            .contains(">Connect</button>")
+    );
     assert!(
         !db::read(&path, |db| db.setting("telegram"))
             .unwrap()
             .unwrap()
             .contains("hidden")
     );
+}
+
+#[tokio::test]
+async fn unsaved_connections_belong_to_one_login() {
+    let mut settings = config(&new_database(), "secret");
+    settings.notifications = true;
+    let server = router(App::new(settings).unwrap());
+    let (first, second) = (cookie(&server).await, cookie(&server).await);
+    let page = "/notifications";
+    let is_draft = |html: &str| (html.contains("data-has-token"), html.contains("value=\"mine\""));
+
+    post_as(&server, &first, page, "action=test&token=123%3Ahidden&chat=mine").await;
+    let other = open_as(&server, &second, page).await;
+    assert_eq!(is_draft(&other), (false, false));
+    assert!(!other.contains("Enter a numeric chat ID."));
+    // Without a token of its own, the other login cannot send anything with this bot.
+    post_as(&server, &second, page, "action=test&chat=other").await;
+    assert!(
+        open_as(&server, &second, page)
+            .await
+            .contains("Enter a bot token first.")
+    );
+
+    let own = open_as(&server, &first, page).await;
+    assert!(is_draft(&own) == (true, true) && own.contains("Enter a numeric chat ID."));
+    post_as(&server, &second, page, "action=disconnect").await;
+    assert_eq!(is_draft(&open_as(&server, &first, page).await), (true, true));
+    post_as(&server, &first, page, "action=disconnect").await;
+    assert_eq!(is_draft(&open_as(&server, &first, page).await), (false, false));
 }
 
 /// Creates a token for agents, as its owner does under Settings.

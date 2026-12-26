@@ -91,7 +91,7 @@ pub struct App {
     /// Held while an icon is fetched.
     icons: Arc<tokio::sync::Mutex<()>>,
     notifications: Arc<tokio::sync::Mutex<()>>,
-    notification_draft: Arc<Mutex<notifications::Draft>>,
+    notification_drafts: Arc<Mutex<notifications::Drafts>>,
     backups: Arc<Mutex<backups::Progress>>,
 }
 
@@ -117,7 +117,7 @@ impl App {
             new_mcp_token: Arc::default(),
             icons: Arc::default(),
             notifications: Arc::default(),
-            notification_draft: Arc::default(),
+            notification_drafts: Arc::default(),
             backups: Arc::default(),
         })
     }

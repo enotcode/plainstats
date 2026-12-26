@@ -55,12 +55,17 @@ pub struct Login {
     next: String,
 }
 
+/// The hash of the session that a request belongs to. All pages behind the login can get it as an `Extension`.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Session(pub [u8; 32]);
+
 /// Lets only requests with a valid session through.
-pub async fn protect(State(app): State<App>, request: Request, next: Next) -> Response {
+pub async fn protect(State(app): State<App>, mut request: Request, next: Next) -> Response {
     if let Some(token) = session_token(request.headers()) {
         let hash = session_hash(token, &app.config);
         match app.write(move |database| database.has_session(&hash, now())).await {
             Ok(true) => {
+                request.extensions_mut().insert(Session(hash));
                 return crate::notifications::VISIBLE
                     .scope(app.config.notifications, next.run(request))
                     .await;
@@ -157,6 +162,7 @@ pub async fn log_out(State(app): State<App>, headers: HeaderMap) -> Response {
         if let Err(error) = app.write(move |database| database.delete_session(&hash)).await {
             return failed(&error);
         }
+        crate::notifications::forget_draft(&app, Session(hash));
     }
     (set_cookie("", 0, &headers), Redirect::to("/login")).into_response()
 }

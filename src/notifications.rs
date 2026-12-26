@@ -3,15 +3,15 @@ mod chart;
 mod report;
 mod telegram;
 
-use crate::{App, blocking_result, web::respond};
+use crate::{App, blocking_result, login::Session, web::respond};
 use askama::Template;
 use axum::{
-    Form,
+    Extension, Form,
     extract::{Query, State},
     response::{IntoResponse, Redirect, Response},
 };
 use serde::{Deserialize, Serialize};
-use std::{sync::MutexGuard, time::Duration};
+use std::time::Duration;
 use time::{OffsetDateTime, Time, macros::format_description};
 
 tokio::task_local! {pub(crate) static VISIBLE:bool;}
@@ -132,15 +132,51 @@ struct Message {
 
 /// A connection that is not saved yet, so the current one works until the new one does.
 #[derive(Default)]
-pub struct Draft {
+struct Draft {
     token: String,
     chat: String,
     /// Shown once, by the page that follows the form.
     message: Option<Message>,
 }
 
-fn draft(app: &App) -> MutexGuard<'_, Draft> {
-    app.notification_draft.lock().unwrap_or_else(|error| error.into_inner())
+impl Draft {
+    fn is_empty(&self) -> bool {
+        self.token.is_empty() && self.chat.is_empty() && self.message.is_none()
+    }
+}
+
+/// Sessions can also end without a logout, so the oldest drafts are dropped.
+const MAX_DRAFTS: usize = 20;
+
+/// Each session has its own: a bot token that one has entered must not be used by another. The last changed is last.
+#[derive(Default)]
+pub struct Drafts(Vec<(Session, Draft)>);
+
+impl Drafts {
+    fn edit<T>(&mut self, session: Session, change: impl FnOnce(&mut Draft) -> T) -> T {
+        let index = self.0.iter().position(|(owner, _)| *owner == session);
+        let mut draft = index.map_or_else(Draft::default, |index| self.0.remove(index).1);
+        let result = change(&mut draft);
+        if !draft.is_empty() {
+            self.0.push((session, draft));
+        }
+        if self.0.len() > MAX_DRAFTS {
+            self.0.remove(0);
+        }
+        result
+    }
+}
+
+fn edit_draft<T>(app: &App, session: Session, change: impl FnOnce(&mut Draft) -> T) -> T {
+    let mut drafts = app
+        .notification_drafts
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    drafts.edit(session, change)
+}
+
+pub fn forget_draft(app: &App, session: Session) {
+    edit_draft(app, session, |draft| *draft = Draft::default());
 }
 
 #[derive(Template)]
@@ -163,28 +199,33 @@ pub struct Parameters {
     dialog: String,
 }
 
-pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
+pub async fn page(
+    State(app): State<App>,
+    Extension(session): Extension<Session>,
+    Query(parameters): Query<Parameters>,
+) -> Response {
     let settings = load(&app).await;
     respond(settings.map(|settings| {
         let editing = settings.is_connected() && parameters.dialog == "connection";
-        let mut draft = draft(&app);
-        let message = draft.message.take();
-        if settings.is_connected() && !editing {
-            // The dialog was closed.
-            *draft = Draft::default();
-        }
-        Page {
-            editing,
-            has_token: !draft.token.is_empty() || !settings.token.is_empty(),
-            chat: if draft.chat.is_empty() {
-                settings.chat.clone()
-            } else {
-                draft.chat.clone()
-            },
-            message,
-            offsets: offsets(),
-            settings,
-        }
+        edit_draft(&app, session, |draft| {
+            let message = draft.message.take();
+            if settings.is_connected() && !editing {
+                // The dialog was closed.
+                *draft = Draft::default();
+            }
+            Page {
+                editing,
+                has_token: !draft.token.is_empty() || !settings.token.is_empty(),
+                chat: if draft.chat.is_empty() {
+                    settings.chat.clone()
+                } else {
+                    draft.chat.clone()
+                },
+                message,
+                offsets: offsets(),
+                settings,
+            }
+        })
     }))
 }
 
@@ -224,13 +265,12 @@ fn numeric(chat: &str) -> Result<i64, String> {
 }
 
 /// What the form for the connection does.
-async fn change_connection(app: &App, s: &mut Settings, f: &Changes) -> Result<String, String> {
+async fn change_connection(app: &App, session: Session, s: &mut Settings, f: &Changes) -> Result<String, String> {
     let typed = f.token.trim();
     if !typed.is_empty() && !is_valid_token(typed) {
         return Err("Enter a valid bot token.".into());
     }
-    let token = {
-        let mut draft = draft(app);
+    let token = edit_draft(app, session, |draft| {
         draft.chat = f.chat.trim().into();
         if !typed.is_empty() {
             draft.token = typed.into();
@@ -240,14 +280,14 @@ async fn change_connection(app: &App, s: &mut Settings, f: &Changes) -> Result<S
         } else {
             draft.token.clone()
         }
-    };
+    });
     if token.is_empty() {
         return Err("Enter a bot token first.".into());
     }
     if f.action == "discover" {
         // Never enable delivery to a chat until the owner confirms it.
         let found = blocking_result(move || telegram::discover(&token)).await?;
-        draft(app).chat = found;
+        edit_draft(app, session, |draft| draft.chat = found);
         return Ok("This chat sent the latest message. Send a test message to make sure it is yours.".into());
     }
     let chat = numeric(f.chat.trim())?;
@@ -279,9 +319,9 @@ async fn change_schedule(app: &App, s: &mut Settings, f: Changes) -> Result<Stri
     Ok("Schedule saved.".into())
 }
 
-async fn apply(app: &App, s: &mut Settings, f: Changes) -> Result<String, String> {
+async fn apply(app: &App, session: Session, s: &mut Settings, f: Changes) -> Result<String, String> {
     match f.action.as_str() {
-        "discover" | "test" | "connect" => change_connection(app, s, &f).await,
+        "discover" | "test" | "connect" => change_connection(app, session, s, &f).await,
         "schedule" => change_schedule(app, s, f).await,
         "test_saved" => {
             let (token, chat) = (s.token.clone(), numeric(&s.chat)?);
@@ -290,7 +330,7 @@ async fn apply(app: &App, s: &mut Settings, f: Changes) -> Result<String, String
         }
         "disconnect" => {
             save(app, &Settings::default()).await?;
-            *draft(app) = Draft::default();
+            forget_draft(app, session);
             Ok("Telegram is disconnected, and its token is removed.".into())
         }
         _ => Err("Unknown action.".into()),
@@ -298,14 +338,18 @@ async fn apply(app: &App, s: &mut Settings, f: Changes) -> Result<String, String
 }
 
 /// Always answers with a redirect, so loading the page again does not send the form again.
-pub async fn update(State(app): State<App>, Form(form): Form<Changes>) -> Response {
+pub async fn update(
+    State(app): State<App>,
+    Extension(session): Extension<Session>,
+    Form(form): Form<Changes>,
+) -> Response {
     let _guard = app.notifications.lock().await;
     let mut settings = match load(&app).await {
         Ok(settings) => settings,
         Err(error) => return respond::<Page>(Err(error)),
     };
     let action = form.action.clone();
-    let result = apply(&app, &mut settings, form).await;
+    let result = apply(&app, session, &mut settings, form).await;
     // Without a connection, the page has the same form without a dialog.
     let stays_open = match action.as_str() {
         "discover" | "test" => true,
@@ -314,7 +358,7 @@ pub async fn update(State(app): State<App>, Form(form): Form<Changes>) -> Respon
     };
     let is_error = result.is_err();
     let (Ok(text) | Err(text)) = result;
-    draft(&app).message = Some(Message { text, is_error });
+    edit_draft(&app, session, |draft| draft.message = Some(Message { text, is_error }));
     Redirect::to(if stays_open {
         "/notifications?dialog=connection"
     } else {
@@ -514,6 +558,23 @@ mod tests {
         tick(&app, minute + 6, |_, _, _, _| panic!("duplicate")).await.unwrap();
         drop(app);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn only_the_last_drafts_are_kept() {
+        let mut drafts = Drafts::default();
+        let session = |number| Session([number; 32]);
+        for number in 0..30 {
+            drafts.edit(session(number), |draft| draft.chat = number.to_string());
+            // Still in use.
+            drafts.edit(session(0), |draft| draft.token = "1:a".into());
+        }
+        assert_eq!(drafts.0.len(), MAX_DRAFTS);
+        assert_eq!(drafts.edit(session(0), |draft| draft.chat.clone()), "0");
+        assert_eq!(drafts.edit(session(29), |draft| draft.chat.clone()), "29");
+        assert_eq!(drafts.edit(session(1), |draft| draft.chat.clone()), "");
+        drafts.edit(session(0), |draft| *draft = Draft::default());
+        assert!(drafts.0.iter().all(|(owner, _)| *owner != session(0)));
     }
 
     #[test]
