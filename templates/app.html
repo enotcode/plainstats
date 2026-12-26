@@ -6,7 +6,7 @@
           <a class="nav" href="/retention?app={{ app.id|urlencode }}">Retention</a>
           <a class="nav" href="/live?app={{ app.id|urlencode }}&amp;mode=">Live</a>
           <a class="nav" href="/apps" aria-current="page">My apps</a>
-          <a class="nav" href="/backups">Backups</a>{% endblock %}
+          <a class="nav" href="/settings">Settings</a>{% endblock %}
 {% block head %}<script src="{{ crate::assets::url("apps.js") }}" defer></script>{% endblock %}
 {% macro key(label, value) %}
         <div class="grid gap-x-6 gap-y-1 border-t border-line py-4 sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:items-center">

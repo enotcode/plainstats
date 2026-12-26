@@ -2,6 +2,12 @@
 
 What is new for those who use Plainstats, the newest version first. The format follows [Keep a Changelog](https://keepachangelog.com).
 
+## [Unreleased]
+
+### Changed
+
+- **Backups** and **Notifications** are now sections of the new **Settings** page, so the navigation is shorter. Their addresses stay the same.
+
 ## [0.3.1]
 
 ### Changed

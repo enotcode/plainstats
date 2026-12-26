@@ -1,17 +1,12 @@
-{% extends "base.html" %}
+{% extends "settings.html" %}
 {% block title %}Backups{% endblock %}
-{% block nav %}<a class="nav" href="/">Overview</a>
-          <a class="nav" href="/events">Events</a>
-          <a class="nav" href="/retention">Retention</a>
-          <a class="nav" href="/live">Live</a>
-          <a class="nav" href="/apps">My apps</a>
-          <a class="nav" href="/backups" aria-current="page">Backups</a>{% endblock %}
+{% block backups_current %} aria-current="page"{% endblock %}
 {% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
   <script src="{{ crate::assets::url("apps.js") }}" defer></script>
   <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
-{% block content %}
+{% block section %}
     <div class="flex items-center justify-between gap-4">
-      <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Backups</h1>
+      <h2 class="flex min-h-10.5 items-center text-xl font-semibold tracking-tight">Backups</h2>
       <form method="post" action="/backups"><button class="button">Back up now</button></form>
     </div>
     <div class="mt-8 flex flex-wrap items-baseline gap-x-2 gap-y-2 text-lg font-semibold tracking-tight" role="group" aria-label="Schedule">Back up
@@ -34,7 +29,7 @@
     <p class="mt-3 max-w-prose text-sm text-muted">Backups by hand are counted separately. Older ones are deleted when the next one is made, but not those you have uploaded.</p>
     {{ list|safe }}
     <section class="mt-14 max-w-prose">
-      <h2 class="text-lg font-semibold">Use a downloaded backup</h2>
+      <h3 class="text-lg font-semibold">Use a downloaded backup</h3>
       <p class="mt-1 text-sm text-muted">Adds the file to the backups above. Before it is restored, you are asked again.</p>
       <form class="mt-4 flex flex-wrap items-center gap-3" method="post" action="/backups/upload" enctype="multipart/form-data">
         <input class="field mt-0 w-auto max-w-full" type="file" name="file" accept=".db" required aria-label="Backup file">

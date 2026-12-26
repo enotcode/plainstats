@@ -116,7 +116,7 @@ IPv6 addresses count per /64 network. The addresses are only kept in memory. Thi
 If there is a new version, a dot appears on the **About** button in the header, and **About** links to its release page. Plainstats does not update itself.
 
 1. Read the [changelog](CHANGELOG.md) from your version on: it says if you have to change something. Since 0.2.1, **About** in the header shows your version.
-2. Make a backup under **Backups** and download it. The daily one can be almost a day old.
+2. Make a backup under **Settings → Backups** and download it. The daily one can be almost a day old.
 3. Install the new version. With a hosting panel, deploy again. With Docker Compose:
 
    ```sh
@@ -147,7 +147,7 @@ To update again later, run `git checkout main` first.
 
 ### Backups
 
-Plainstats makes a backup every day and keeps the last 7. Under **Backups**, you can change that or turn it off, make one at once, and download them. They are in the directory `backups` next to the database, so each one needs as much space as the database. If the disk is too full, the page says so.
+Plainstats makes a backup every day and keeps the last 7. Under **Settings → Backups**, you can change that or turn it off, make one at once, and download them. They are in the directory `backups` next to the database, so each one needs as much space as the database. If the disk is too full, the page says so.
 
 This protects from mistakes and failed updates, but not from losing the server or its volume: [keep some on a different computer](#keep-backups-outside-of-the-server).
 
@@ -194,21 +194,21 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 | `PLAINSTATS_ADDRESS` | `127.0.0.1:8080` | Address and port to listen on |
 | `PLAINSTATS_DATABASE` | `plainstats.db` | Path of the SQLite file |
 | `PLAINSTATS_RATE_LIMIT` | `600` | Batches of events per minute that one address can send, `0` for no limit |
-| `PLAINSTATS_NOTIFICATIONS` | `false` | Show **Notifications** and enable [Telegram summaries](#telegram-summaries) |
+| `PLAINSTATS_NOTIFICATIONS` | `false` | Show **Settings → Notifications** and enable [Telegram summaries](#telegram-summaries) |
 | `PLAINSTATS_UPDATE_CHECK` | `true` | Ask GitHub every day whether there is a new version, `false` to turn it off |
 
 ### Telegram summaries
 
 Set `PLAINSTATS_NOTIFICATIONS=true` and restart Plainstats. With Docker Compose, run `docker compose up -d` to apply the change.
 
-1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and follow the prompts. Use a dedicated bot and paste its token into **Notifications**.
+1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and follow the prompts. Use a dedicated bot and paste its token into **Settings → Notifications**.
 2. Start a conversation with your bot or add it to a group and send it a command. Click **Find chat**, which discards older pending bot updates. Check the suggested ID carefully, since anyone can message a public bot. You can also enter the numeric chat ID yourself, including the minus sign for a group.
 3. Click **Send test message** and check that it arrived in the intended chat, then **Connect**.
 4. Choose a fixed UTC offset, enable daily or weekly delivery or both, and **Save schedule**. Adjust the offset yourself when daylight saving time changes.
 
 Each report covers the last one or seven complete UTC days at the scheduled time. It compares production users, sessions and new installs with the previous period for each app. The chart sums daily user counts across apps. Weekly reports also show active users over 7 and 30 days. Long reports are split into several messages.
 
-After downtime the server sends only the latest missed report for each schedule. Delivery errors appear in **Notifications** and are retried after five minutes. If Telegram accepted a message but the server lost the confirmation, a retry may deliver it twice.
+After downtime the server sends only the latest missed report for each schedule. Delivery errors appear in **Settings → Notifications** and are retried after five minutes. If Telegram accepted a message but the server lost the confirmation, a retry may deliver it twice.
 
 To use another bot or chat, open the settings with the gear button. The current connection works until the new one is saved, and the schedules stay on.
 

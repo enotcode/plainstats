@@ -21,7 +21,6 @@
       </a>
       <nav class="flex text-sm max-[25rem]:text-xs not-has-[a]:hidden flex-wrap max-lg:order-last max-lg:w-full max-lg:justify-between gap-x-3 lg:gap-7" aria-label="Pages">
         {% block nav %}{% endblock %}
-        {% block notifications %}{% if crate::notifications::visible() %}<a class="nav" href="/notifications">Notifications</a>{% endif %}{% endblock %}
       </nav>
       <div class="-mr-2 ml-auto flex items-center max-sm:py-1.5">
         <button type="button" class="icon" data-theme-switch aria-label="Switch between light and dark theme" title="Switch between light and dark theme" hidden>

@@ -1526,6 +1526,10 @@ async fn backups_can_be_made_and_downloaded() {
     let path = format!("{directory}/plainstats.db");
     let server = router(App::new(config(&path, "secret")).unwrap());
 
+    assert!(open(&server, "/").await.contains("href=\"/settings\">Settings</a>"));
+    let request = Request::get("/settings").header(header::COOKIE, cookie(&server).await);
+    let response = server.clone().oneshot(request.body(Body::empty()).unwrap()).await;
+    assert_eq!(response.unwrap().headers()[header::LOCATION], "/backups");
     let page = open(&server, "/backups").await;
     assert!(page.contains("every day</summary>") && page.contains(">7</summary>"));
     assert_eq!(page.matches(" data-backup>").count(), 0);
@@ -2120,14 +2124,16 @@ async fn retention_is_about_the_version_of_the_install() {
 #[tokio::test]
 async fn notifications_are_optional_and_never_echo_the_token() {
     let disabled = server();
-    assert!(!open(&disabled, "/").await.contains("/notifications"));
+    let page = open(&disabled, "/backups").await;
+    assert!(page.contains("href=\"/backups\" aria-current=\"page\"") && !page.contains("/notifications"));
     assert_eq!(post(&disabled, "/notifications", "").await.0, StatusCode::NOT_FOUND);
     let path = new_database();
     let mut settings = config(&path, "secret");
     settings.notifications = true;
     let enabled = router(App::new(settings).unwrap());
-    assert!(open(&enabled, "/").await.contains("/notifications"));
+    assert!(open(&enabled, "/backups").await.contains("href=\"/notifications\">"));
     let page = open(&enabled, "/notifications").await;
+    assert!(page.contains("href=\"/notifications\" aria-current=\"page\""));
     assert!(page.contains(">Connect</button>") && !page.contains("Save schedule"));
 
     // A redirect, so loading the page again does not send the form again. The message is shown once.

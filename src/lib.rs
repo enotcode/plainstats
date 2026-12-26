@@ -35,6 +35,7 @@ use axum::{
     extract::DefaultBodyLimit,
     http::{Method, header},
     middleware,
+    response::Redirect,
     routing::{get, post},
 };
 use tower_http::cors::{Any, CorsLayer};
@@ -207,6 +208,8 @@ pub fn router(app: App) -> Router {
         .route("/apps/{id}", get(apps::show).post(apps::update))
         .route("/apps/{id}/icon", get(icons::icon))
         .route("/apps/{id}/delete", post(apps::delete))
+        // The first section. The others have their own addresses too, so links to them keep working.
+        .route("/settings", get(async || Redirect::to("/backups")))
         .route("/backups", get(backups::page).post(backups::create_now))
         .route("/backups/list", get(backups::list_only))
         .route("/backups/settings", post(backups::update))

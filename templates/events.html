@@ -11,7 +11,7 @@
           <a class="nav" href="/retention?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Retention</a>
           <a class="nav" href="/live?app={{ app|urlencode }}">Live</a>
           <a class="nav" href="/apps">My apps</a>
-          <a class="nav" href="/backups">Backups</a>{% endblock %}
+          <a class="nav" href="/settings">Settings</a>{% endblock %}
 {% block content %}
     <h1 class="sr-only">Events</h1>
     {% if apps.is_empty() %}

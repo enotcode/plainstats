@@ -1,0 +1,23 @@
+{# The frame around each section of the settings. A section marks its own link as the current one. #}
+{% extends "base.html" %}
+{% block nav %}<a class="nav" href="/">Overview</a>
+          <a class="nav" href="/events">Events</a>
+          <a class="nav" href="/retention">Retention</a>
+          <a class="nav" href="/live">Live</a>
+          <a class="nav" href="/apps">My apps</a>
+          <a class="nav" href="/settings" aria-current="page">Settings</a>{% endblock %}
+{% block content %}
+    <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Settings</h1>
+    <div class="mt-5 grid grid-cols-[minmax(0,1fr)] gap-x-14 gap-y-8 lg:mt-9 lg:grid-cols-[11rem_minmax(0,1fr)]">
+      <nav class="flex gap-6 overflow-x-auto border-b border-line lg:flex-col lg:gap-1 lg:self-start lg:overflow-visible lg:border-b-0" aria-label="Settings">
+        <a class="settings-link" href="/backups"{% block backups_current %}{% endblock %}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><ellipse cx="12" cy="5.5" rx="7.5" ry="2.5"/><path d="M4.5 5.5v13c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5v-13M4.5 12c0 1.4 3.4 2.5 7.5 2.5s7.5-1.1 7.5-2.5"/></svg>
+          Backups</a>
+        {% if crate::notifications::visible() %}<a class="settings-link" href="/notifications"{% block notifications_current %}{% endblock %}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V10a6 6 0 0 1 12 0v6.5l1.5 1.5h-15zM10 21h4"/></svg>
+          Notifications</a>{% endif %}
+      </nav>
+      <div>{% block section %}{% endblock %}
+      </div>
+    </div>
+{% endblock %}
