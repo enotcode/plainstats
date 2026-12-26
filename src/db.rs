@@ -1060,11 +1060,15 @@ impl Snapshot<'_> {
     ) -> rusqlite::Result<Breakdown> {
         let path = format!("$.\"{parameter}\"");
         let mut query = self.transaction.prepare_cached(&format!(
-            // SQLite would turn true and false into 1 and 0.
-            "SELECT CASE json_type(parameters, ?9) WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
-                    ELSE CAST(json_extract(parameters, ?9) AS TEXT) END AS text,
-                count(*), count(DISTINCT user), count(value), total(value), min(value), max(value)
-             FROM events WHERE {IS_COUNTED} AND name IS ?8
+            // LIMIT -1 keeps SQLite from flattening the subquery. The GROUP BY sorter
+            // then stores only the extracted text, user and value, not the entire JSON.
+            // Keep booleans distinct from the numbers 1 and 0.
+            "SELECT text, count(*), count(DISTINCT user), count(value), total(value), min(value), max(value)
+             FROM (
+                SELECT CASE json_type(parameters, ?9) WHEN 'true' THEN 'true' WHEN 'false' THEN 'false'
+                         ELSE CAST(json_extract(parameters, ?9) AS TEXT) END AS text, user, value
+                FROM events WHERE {IS_COUNTED} AND name IS ?8 LIMIT -1
+             )
              GROUP BY text ORDER BY count(*) DESC, text"
         ))?;
         let mut rows = query.query(counted!(range, name, path))?;
