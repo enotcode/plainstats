@@ -53,7 +53,11 @@ Who takes care of the domain and HTTPS?
 | A proxy outside of Docker, such as nginx | `COMPOSE_FILE` with `compose.port.yaml`, and `PLAINSTATS_PORT` |
 | Nothing on the ports 80 and 443 | `COMPOSE_FILE` with `compose.https.yaml`, and `PLAINSTATS_DOMAIN`. This adds [Caddy](https://caddyserver.com), which gets a certificate by itself |
 
-See [Set up the proxy](#set-up-the-proxy) for what your own proxy has to do. Caddy from `compose.https.yaml` needs no more settings.
+See [Set up the proxy](#set-up-the-proxy) for what your own proxy has to do.
+
+`compose.https.yaml` enables IPv6 on the Compose network so Docker can forward IPv6 connections to Caddy over IPv6. If you are updating an existing Caddy setup, run `docker compose down` before starting it again with `docker compose up -d --build` so Compose can recreate the network.
+
+If the domain has an AAAA record, check from an external IPv6 client that Caddy sees the client's address. Some Docker environments still forward connections from a shared gateway address. Clients behind that gateway share Plainstats' limits. If that happens, use a [proxy on the host](#set-up-the-proxy) with `compose.port.yaml` so it can see the client address directly.
 
 The database is in the volume `plainstats_data`. See [Update](#update) for how to get a new version.
 
