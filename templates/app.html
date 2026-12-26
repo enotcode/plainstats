@@ -43,7 +43,8 @@
     <section class="mt-14 max-w-3xl">
       <h2 class="text-lg font-semibold">Connection</h2>
       {% if last_event.is_empty() %}
-      <p class="mt-1 text-muted">No events have arrived yet. Start your app with the keys above, and watch them arrive under <a class="link" href="/live?app={{ app.id|urlencode }}&amp;mode=">Live</a>.</p>
+      <p class="mt-1 text-muted">No events have arrived yet. Start your app with the keys above, and watch them arrive under Live.</p>
+      <a class="button mt-4" href="/live?app={{ app.id|urlencode }}&amp;mode=">Open Live</a>
       {% else %}
       <p class="mt-1">Last event arrived <strong>{{ last_event_age }}</strong> <span class="whitespace-nowrap text-muted tabular-nums">({{ last_event }} UTC)</span></p>
       {% endif %}

@@ -1246,6 +1246,7 @@ async fn new_app_gets_keys_and_can_send_events() {
         "http://localhost",
         link,
         "No events have arrived yet",
+        ">Open Live</a>",
         "<details class=\"mt-5 border-t border-line pt-4\" open>",
     ] {
         assert!(page.contains(text), "{text} is missing");
@@ -1257,6 +1258,7 @@ async fn new_app_gets_keys_and_can_send_events() {
     let page = open(&server, &path).await;
     assert!(page.contains("Last event arrived <strong>less than a minute ago</strong>"));
     assert!(page.contains("Events do not arrive?") && !page.contains("pt-4\" open>"));
+    assert!(!page.contains("Open Live"), "the first event is already there");
     // When it arrived, not the time of the device.
     let apps = open(&server, "/apps").await;
     assert!(apps.contains("Last event ") && !apps.contains("Last event Dec 23 04:05:06"));
