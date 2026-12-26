@@ -40,9 +40,9 @@
             </div>
             <div class="flex shrink-0 items-center gap-4">
               <a class="link" href="/backups/{{ row.name }}" download aria-label="Download the backup of {{ row.time }}">Download</a>
-              <details class="menu">
+              <details class="menu backup-actions">
                 <summary aria-label="Actions for the backup of {{ row.time }}">Actions</summary>
-                <div class="right-0 left-auto">
+                <div>
                   <form method="post" action="/backups/{{ row.name }}/check"><button aria-label="Check the backup of {{ row.time }}">Check</button></form>
                   <a href="/backups?restore={{ row.name }}" aria-label="Restore the backup of {{ row.time }}">Restore</a>
                   <a class="text-danger" href="/backups?delete={{ row.name }}" aria-label="Delete the backup of {{ row.time }}">Delete</a>

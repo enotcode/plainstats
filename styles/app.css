@@ -196,6 +196,11 @@
   }
 }
 
+/* At the right edge of the page. */
+.menu.backup-actions > div {
+  @apply right-0 left-auto;
+}
+
 .menu.schedule-choice > summary {
   @apply gap-2;
 }
