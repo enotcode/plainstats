@@ -2,7 +2,7 @@
 
 What is new for those who use Plainstats, the newest version first. The format follows [Keep a Changelog](https://keepachangelog.com).
 
-## [Unreleased]
+## [0.3.0]
 
 ### Added
 
@@ -12,6 +12,10 @@ What is new for those who use Plainstats, the newest version first. The format f
 - The overview shows weekly and monthly active users: how many used your apps in the last 7 and 30 days, whatever period is selected.
 - **Retention:** a new page shows how many new users came back the next day, after 7 days and after 30 days, in total and for each week of installs.
 - **Backups** shows how much space the database takes, and how much of it is empty, for example after an app was deleted.
+
+### Changed
+
+- Navigation links that do not fit on smaller screens move into a **More** menu.
 
 ## [0.2.2]
 
@@ -112,6 +116,7 @@ The first version.
 - A login, and light and dark themes.
 - A Docker image and a Compose setup.
 
+[0.3.0]: https://github.com/enotcode/plainstats/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/enotcode/plainstats/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/enotcode/plainstats/compare/v0.2.0...v0.2.1
 [0.2.0]: https://github.com/enotcode/plainstats/compare/v0.1.2...v0.2.0
