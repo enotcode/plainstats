@@ -4,7 +4,7 @@
       <p class="text-muted" role="status">{% if let Some(task) = running %}{{ task.description() }}{% else if next.is_empty() %}Backups are only made when you press the button.{% else %}The next backup is made {{ next }}.{% endif %}</p>
       <p class="mt-2 max-w-prose text-muted">The database takes {{ database_size }}.{% if !empty_size.is_empty() %} Of that, {{ empty_size }} is empty and is filled again before the file grows.{% endif %}</p>
       {% if !rows.is_empty() %}
-      <div class="mt-6 overflow-x-auto">
+      <div class="mt-6 hidden overflow-x-auto sm:block">
         <table class="w-full text-right text-sm tabular-nums">
           <thead class="text-muted">
             <tr>
@@ -30,6 +30,29 @@
           </tbody>
         </table>
       </div>
+      <ul class="mt-6 sm:hidden">
+        {% for row in rows %}
+        <li class="border-t border-line py-4 text-sm">
+          <div class="flex items-start justify-between gap-3">
+            <div class="min-w-0">
+              <p class="font-semibold tabular-nums">{{ row.time }} UTC{% if !row.kind.is_empty() %} <span class="font-normal text-muted">{{ row.kind }}</span>{% endif %}</p>
+              <p class="mt-1 text-muted tabular-nums">{{ row.size }}</p>
+            </div>
+            <div class="flex shrink-0 items-center gap-4">
+              <a class="link" href="/backups/{{ row.name }}" download aria-label="Download the backup of {{ row.time }}">Download</a>
+              <details class="menu">
+                <summary aria-label="Actions for the backup of {{ row.time }}">Actions</summary>
+                <div class="right-0 left-auto">
+                  <form method="post" action="/backups/{{ row.name }}/check"><button aria-label="Check the backup of {{ row.time }}">Check</button></form>
+                  <a href="/backups?restore={{ row.name }}" aria-label="Restore the backup of {{ row.time }}">Restore</a>
+                  <a class="text-danger" href="/backups?delete={{ row.name }}" aria-label="Delete the backup of {{ row.time }}">Delete</a>
+                </div>
+              </details>
+            </div>
+          </div>
+        </li>
+        {% endfor %}
+      </ul>
       <p class="mt-6 max-w-prose text-sm text-muted">They take {{ total }} in total and are on the same disk as the database. If the server is lost, they are lost too: download one from time to time, or let another computer <a class="link" href="https://github.com/enotcode/plainstats#keep-backups-outside-of-the-server" target="_blank" rel="noreferrer">get them automatically</a>.</p>
       {% endif %}
     </section>
