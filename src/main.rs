@@ -76,6 +76,7 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
         volume::check(&config.database)?;
     }
     let address = config.address.clone();
+    let notifications = config.notifications;
     let update_check = config.update_check;
     let app = App::new(config)?;
     let listener = tokio::net::TcpListener::bind(address).await?;
@@ -85,6 +86,9 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     tokio::spawn(backups::keep_schedule(app.clone()));
     // If the server was stopped before all of them were deleted.
     tokio::spawn(apps::delete_events(app.clone()));
+    if notifications {
+        tokio::spawn(plainstats::notifications::keep_schedule(app.clone()));
+    }
     if update_check {
         tokio::spawn(updates::keep_checking());
     }

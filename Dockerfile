@@ -12,7 +12,7 @@ RUN mkdir /data
 # Only the binary: it is linked statically and contains its assets.
 FROM scratch
 COPY --from=build /plainstats /plainstats
-COPY LICENSE assets/uplot.LICENSE /licenses/
+COPY LICENSE assets/uplot.LICENSE assets/NotoSans.LICENSE /licenses/
 COPY --from=build --chown=1000:1000 /data /data
 # There is no /tmp for the temporary files that SQLite needs for large queries.
 ENV PLAINSTATS_ADDRESS=0.0.0.0:8080 PLAINSTATS_DATABASE=/data/plainstats.db SQLITE_TMPDIR=/data

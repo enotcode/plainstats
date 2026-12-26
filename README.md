@@ -190,7 +190,22 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 | `PLAINSTATS_ADDRESS` | `127.0.0.1:8080` | Address and port to listen on |
 | `PLAINSTATS_DATABASE` | `plainstats.db` | Path of the SQLite file |
 | `PLAINSTATS_RATE_LIMIT` | `600` | Batches of events per minute that one address can send, `0` for no limit |
+| `PLAINSTATS_NOTIFICATIONS` | `false` | Show **Notifications** and enable [Telegram summaries](#telegram-summaries) |
 | `PLAINSTATS_UPDATE_CHECK` | `true` | Ask GitHub every day whether there is a new version, `false` to turn it off |
+
+### Telegram summaries
+
+Set `PLAINSTATS_NOTIFICATIONS=true` and restart Plainstats. With Docker Compose, run `docker compose up -d` to apply the change.
+
+1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and follow the prompts. Use a dedicated bot and paste its token into **Notifications**.
+2. Start a conversation with your bot or add it to a group and send it a command. Click **Find chat**. Check the suggested ID carefully, since anyone can message a public bot. You can also enter the numeric chat ID yourself, including the minus sign for a group.
+3. Click **Send test message** and check that it arrived in the intended chat. Choose a fixed UTC offset, enable daily or weekly delivery or both, and **Save settings**. Adjust the offset yourself when daylight saving time changes.
+
+Each report covers the last one or seven complete UTC days at the scheduled time. It compares production users, sessions and new installs with the previous period for each app. The chart sums daily user counts across apps. Weekly reports also show active users over 7 and 30 days. Long reports are split into several messages.
+
+After downtime the server sends only the latest missed report for each schedule. Delivery errors appear in **Notifications** and are retried after five minutes. If Telegram accepted a message but the server lost the confirmation, a retry may deliver it twice.
+
+**Keep backups private.** Finding a chat or testing saves a new token in the database. Replacing the token pauses both schedules. **Disconnect and remove token** stops delivery and clears the current settings. Restoring an older backup can restore the token and schedules. Revoke the token with @BotFather if needed.
 
 ## Before you put it on the internet
 
@@ -202,7 +217,7 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 
 - Events are only accepted from apps you have added. They are recognized by their app ID. Others are answered with status 404, for which SDKs may drop the events.
 - The namespace of an app groups it with others in the dashboard. You can change it at any time: events from released versions with the old one are still accepted.
-- If the store page of an app is in the App Store or Google Play, the server gets the icon from there. Once a day, it also asks GitHub for the latest version of Plainstats, without sending anything about you or your apps. You can turn that off with `PLAINSTATS_UPDATE_CHECK`. It does not connect to other servers.
+- If the store page of an app is in the App Store or Google Play, the server gets the icon from there. Once a day, it also asks GitHub for the latest version of Plainstats, without sending anything about you or your apps. You can turn that off with `PLAINSTATS_UPDATE_CHECK`. With notifications enabled, it also contacts Telegram when you find a chat, send a test or schedule summaries.
 - A login lasts 30 days. Changing the user name or password ends all of them.
 - Deleting an app deletes its events too. With millions of them, this takes some minutes in the background.
 - A million events take around 2 GB, depending on their parameters. With 5 million, the overview of a year takes a few seconds. Only the breakdown of a frequent event over a long period can take a minute or more: it reads all of these events from the disk.

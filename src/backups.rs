@@ -556,6 +556,8 @@ async fn run_restore(app: App, backup: Backup) {
     let path = directory(&config.database).join(backup.name());
     let result = async {
         let restore = blocking_result(move || Restore::prepare(&config.database, &path.to_string_lossy())).await?;
+        // A pending delivery must not write old credentials into the restored database.
+        let _notifications = app.notifications.lock().await;
         // New events wait only for this part.
         let saved = app.write(move |database| Ok(restore.finish(database))).await??;
         let time = format_time(backup.time);
@@ -921,6 +923,7 @@ mod tests {
             user: "me".into(),
             password: "secret".into(),
             rate_limit: 0,
+            notifications: false,
             update_check: false,
         })
         .unwrap()

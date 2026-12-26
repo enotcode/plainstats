@@ -60,7 +60,11 @@ pub async fn protect(State(app): State<App>, request: Request, next: Next) -> Re
     if let Some(token) = session_token(request.headers()) {
         let hash = session_hash(token, &app.config);
         match app.write(move |database| database.has_session(&hash, now())).await {
-            Ok(true) => return next.run(request).await,
+            Ok(true) => {
+                return crate::notifications::VISIBLE
+                    .scope(app.config.notifications, next.run(request))
+                    .await;
+            }
             Ok(false) => {}
             Err(error) => return failed(&error),
         }

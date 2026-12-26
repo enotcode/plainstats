@@ -9,6 +9,7 @@ pub struct Config {
     pub rate_limit: u32,
     /// Whether to ask GitHub every day if there is a new version.
     pub update_check: bool,
+    pub notifications: bool,
 }
 
 /// Set in the Docker image.
@@ -44,6 +45,9 @@ impl Config {
             password: get("PLAINSTATS_PASSWORD", ""),
             rate_limit,
             update_check,
+            notifications: get("PLAINSTATS_NOTIFICATIONS", "false")
+                .parse()
+                .map_err(|_| "PLAINSTATS_NOTIFICATIONS must be true or false")?,
         };
         if config.user.is_empty() || config.password.is_empty() {
             return Err("set PLAINSTATS_USER and PLAINSTATS_PASSWORD in the file .env, see .env.example".into());

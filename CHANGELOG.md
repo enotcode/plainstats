@@ -6,6 +6,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Added
 
+- Optional daily and weekly Telegram summaries with a chart and per-app changes. Set `PLAINSTATS_NOTIFICATIONS=true` to show **Notifications**.
 - A dot on the **About** button shows that there is a new version, and **About** links to its release page. For this, the server asks GitHub once a day. `PLAINSTATS_UPDATE_CHECK=false` turns that off.
 - **Filter by version, platform and device:** a new menu next to the period limits the overview, events and retention to a part of the users, for example those with the newest version on iOS. Under **Retention**, it counts what they had when they installed the app.
 - The overview shows weekly and monthly active users: how many used your apps in the last 7 and 30 days, whatever period is selected.

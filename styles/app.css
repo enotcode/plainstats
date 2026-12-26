@@ -168,3 +168,15 @@
 .chart-tip strong {
   margin-right: 0.5rem;
 }
+
+.menu.schedule-choice > summary {
+  @apply gap-2;
+}
+
+.menu.schedule-choice > div {
+  @apply right-0 left-auto max-h-60;
+}
+
+.menu.schedule-choice > div.above {
+  @apply top-auto bottom-full mt-0 mb-2;
+}

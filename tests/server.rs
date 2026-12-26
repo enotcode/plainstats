@@ -25,6 +25,7 @@ fn config(database: &str, password: &str) -> Config {
         user: "me".into(),
         password: password.into(),
         rate_limit: 600,
+        notifications: false,
         update_check: false,
     }
 }
@@ -2110,4 +2111,32 @@ async fn retention_is_about_the_version_of_the_install() {
     assert_eq!(next_day("").await, "33.3% 1 of 3");
     assert_eq!(next_day("version=1.0").await, "50.0% 1 of 2");
     assert_eq!(next_day("version=1.1").await, "0.0% 0 of 1");
+}
+
+#[tokio::test]
+async fn notifications_are_optional_and_never_echo_the_token() {
+    let disabled = server();
+    assert!(!open(&disabled, "/").await.contains("/notifications"));
+    assert_eq!(post(&disabled, "/notifications", "").await.0, StatusCode::NOT_FOUND);
+    let path = new_database();
+    let mut settings = config(&path, "secret");
+    settings.notifications = true;
+    let enabled = router(App::new(settings).unwrap());
+    assert!(open(&enabled, "/").await.contains("/notifications"));
+    let form = "token=123%3Ahidden&chat=-123&daily=on&daily_time=09%3A00&weekly_time=12%3A00&weekday=2&offset=420";
+    let (status, body) = post(&enabled, "/notifications", &format!("action=save&{form}")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(body.contains("Settings saved."));
+    for html in [body, open(&enabled, "/notifications").await] {
+        assert!(!html.contains("123:hidden"));
+        assert!(html.contains("value=\"-123\""));
+        assert!(html.contains("name=\"daily\" checked"));
+    }
+    post(&enabled, "/notifications", &format!("action=disconnect&{form}")).await;
+    assert!(
+        !db::read(&path, |db| db.setting("telegram"))
+            .unwrap()
+            .unwrap()
+            .contains("hidden")
+    );
 }

@@ -12,13 +12,14 @@
 </head>
 <body class="bg-page text-ink">
   <header class="border-b border-line">
-    <div class="mx-auto flex min-h-13.25 max-w-6xl items-stretch gap-x-10 px-4 max-sm:flex-wrap sm:px-8">
+    <div class="mx-auto flex min-h-13.25 max-w-6xl items-stretch gap-x-10 px-4 max-lg:flex-wrap sm:px-8">
       <a class="flex items-center gap-2.5 font-bold tracking-tight focus-visible:outline-2 focus-visible:outline-accent" href="/">
         <svg class="size-4 fill-accent" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 9h4v6H1zM6 5h4v10H6zM11 1h4v14h-4z"/></svg>
         <span>Plainstats</span>
       </a>
-      <nav class="flex text-sm max-[25rem]:text-xs not-has-[a]:hidden max-sm:order-last max-sm:w-full max-sm:justify-between sm:gap-7" aria-label="Pages">
+      <nav class="flex text-sm max-[25rem]:text-xs not-has-[a]:hidden flex-wrap max-lg:order-last max-lg:w-full max-lg:justify-between gap-x-3 lg:gap-7" aria-label="Pages">
         {% block nav %}{% endblock %}
+        {% block notifications %}{% if crate::notifications::visible() %}<a class="nav" href="/notifications">Notifications</a>{% endif %}{% endblock %}
       </nav>
       <div class="-mr-2 ml-auto flex items-center max-sm:py-1.5">
         <button type="button" class="icon" data-theme-switch aria-label="Switch between light and dark theme" title="Switch between light and dark theme" hidden>

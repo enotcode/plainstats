@@ -15,6 +15,7 @@ pub mod icons;
 pub mod ingest;
 pub mod limit;
 pub mod login;
+pub mod notifications;
 pub mod overview;
 pub mod remember;
 pub mod retention;
@@ -82,6 +83,7 @@ pub struct App {
     login_limit: Arc<Limiter>,
     /// Held while an icon is fetched.
     icons: Arc<tokio::sync::Mutex<()>>,
+    notifications: Arc<tokio::sync::Mutex<()>>,
     backups: Arc<Mutex<backups::Progress>>,
 }
 
@@ -104,6 +106,7 @@ impl App {
             ingest_limit,
             login_limit: Arc::new(Limiter::new(MAX_WRONG_PASSWORDS, WRONG_PASSWORD_INTERVAL)),
             icons: Arc::default(),
+            notifications: Arc::default(),
             backups: Arc::default(),
         })
     }
@@ -187,6 +190,11 @@ pub fn router(app: App) -> Router {
         // Not for addresses that do not exist.
         .route_layer(middleware::from_fn_with_state(app.clone(), remember::filters));
 
+    let filtered = if app.config.notifications {
+        filtered.route("/notifications", get(notifications::page).post(notifications::update))
+    } else {
+        filtered
+    };
     let dashboard = filtered
         .route("/breakdown", get(event_page::breakdown))
         .route("/highlights", get(highlights::show))
@@ -242,6 +250,7 @@ mod tests {
             user: "me".into(),
             password: "secret".into(),
             rate_limit: 0,
+            notifications: false,
             update_check: false,
         })
         .unwrap();
@@ -275,6 +284,7 @@ mod tests {
             user: "me".into(),
             password: "secret".into(),
             rate_limit: 0,
+            notifications: false,
             update_check: false,
         })
         .unwrap();
@@ -329,6 +339,7 @@ mod tests {
             user: "me".into(),
             password: "secret".into(),
             rate_limit: 0,
+            notifications: false,
             update_check: false,
         })
         .unwrap();

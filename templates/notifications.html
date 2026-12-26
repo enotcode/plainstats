@@ -1,0 +1,65 @@
+{% extends "base.html" %}
+{% block title %}Notifications{% endblock %}
+{% block nav %}<a class="nav" href="/">Overview</a>
+          <a class="nav" href="/events">Events</a>
+          <a class="nav" href="/retention">Retention</a>
+          <a class="nav" href="/live">Live</a>
+          <a class="nav" href="/apps">My apps</a>
+          <a class="nav" href="/backups">Backups</a>{% endblock %}
+{% block notifications %}<a class="nav" href="/notifications" aria-current="page">Notifications</a>{% endblock %}
+{% block head %}<script src="{{ crate::assets::url("filters.js") }}" defer></script>
+  <script src="{{ crate::assets::url("notifications.js") }}" defer></script>{% endblock %}
+{% block content %}
+    <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Notifications</h1>
+    <p class="mt-2 text-muted">Send production stats for all apps to one Telegram chat.</p>
+    {% if !message.is_empty() %}<p role="status" class="mt-5 font-semibold">{{ message }}</p>{% endif %}
+    <form method="post" class="mt-9 grid gap-y-9 md:grid-cols-2 md:gap-x-12 lg:gap-x-20">
+      <section>
+        <h2 class="text-lg font-semibold tracking-tight">Telegram</h2>
+        <label class="mt-5 block text-sm font-semibold">Bot token
+          <input class="field font-normal" type="password" name="token" autocomplete="new-password" placeholder="{% if settings.token.is_empty() %}Token from @BotFather{% else %}Saved · leave blank to keep{% endif %}">
+        </label>
+        <p class="mt-1.5 text-sm text-muted">The database and its backups include your token.</p>
+        <label class="mt-5 block text-sm font-semibold" for="chat">Chat ID</label>
+        <div class="mt-1.5 flex gap-2">
+          <input class="field mt-0 min-w-0" id="chat" name="chat" value="{{ settings.chat }}" autocomplete="off" placeholder="Enter chat ID" aria-describedby="chat-help">
+          <button class="button-quiet shrink-0 border border-line text-ink hover:border-accent" name="action" value="discover">Find chat</button>
+        </div>
+        <p id="chat-help" class="mt-1.5 text-sm text-muted">Message your bot, then use Find chat to get the latest chat ID.</p>
+        <button class="link mt-5 cursor-pointer text-sm font-semibold" name="action" value="test">Send test message</button>
+        <p class="mt-1.5 text-sm text-muted">Finding a chat or sending a test saves the token. Replacing it pauses both schedules.</p>
+      </section>
+      <section>
+        <h2 class="text-lg font-semibold tracking-tight">Schedule</h2>
+        <div class="mt-2 flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-line py-3">
+          <span>Time zone</span>
+          <select name="offset" aria-label="Time zone">{% for (value,label) in offsets %}<option value="{{ value }}"{% if *value == settings.offset %} selected{% endif %}>{{ label }}</option>{% endfor %}</select>
+        </div>
+        {% for schedule in settings.schedules %}
+        <div class="flex min-h-16 flex-wrap items-center justify-between gap-3 border-b border-line py-3">
+          <label class="flex cursor-pointer items-center gap-2.5"><input class="size-4 cursor-pointer accent-accent" type="checkbox" name="{% if loop.first %}daily{% else %}weekly{% endif %}"{% if schedule.since.is_some() %} checked{% endif %}> {% if loop.first %}Daily{% else %}Weekly{% endif %}</label>
+          <div class="ml-auto flex items-center gap-4">
+            {% if !loop.first %}<select name="weekday" aria-label="Weekday">
+              {% for day in ["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"] %}<option value="{{ loop.index0 }}"{% if loop.index0 == settings.weekday as usize %} selected{% endif %}>{{ day }}</option>{% endfor %}
+            </select>{% endif %}
+            <div class="flex items-baseline gap-1 tabular-nums">
+              <input type="time" name="{% if loop.first %}daily_time{% else %}weekly_time{% endif %}" aria-label="{% if loop.first %}Daily{% else %}Weekly{% endif %}" value="{{ schedule.at }}" required>
+            </div>
+          </div>
+          {% if !schedule.error.is_empty() %}<p role="alert" class="w-full text-sm text-danger">{{ schedule.error }} Retrying in five minutes.</p>{% endif %}
+        </div>
+        {% endfor %}
+        <p class="mt-4 text-sm text-muted">Delivery uses a fixed UTC offset. Reports cover the last full day or seven full days in UTC.</p>
+      </section>
+      <div class="flex flex-wrap items-center gap-3 border-t border-line pt-6 md:col-span-2">
+        <button class="button" name="action" value="save">Save settings</button>
+        {% if !settings.token.is_empty() %}<button class="button-quiet hover:text-danger" name="action" value="disconnect" formnovalidate>Disconnect and remove token</button>{% endif %}
+      </div>
+    </form>
+    <template id="choice">
+      <details class="menu schedule-choice font-semibold" name="filter">
+        <summary></summary>
+        <div></div>
+      </details>
+    </template>
+{% endblock %}
