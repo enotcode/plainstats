@@ -2122,6 +2122,26 @@ async fn retention_is_about_the_version_of_the_install() {
 }
 
 #[tokio::test]
+async fn installing_again_does_not_make_a_user_new() {
+    let server = server();
+    let days = Duration::days;
+    let batch = json!([
+        installed("anna", days(5)),
+        played("anna", "S2", days(4)),
+        // Installed for the first time before all of the periods.
+        installed("ben", days(500)),
+        installed("ben", days(5)),
+        played("ben", "S2", days(4)),
+        installed("carl", days(5)),
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+    for period in [7, 30, 90, 365] {
+        let page = open(&server, &format!("/retention?days={period}")).await;
+        assert_eq!(retention(&page)[0], "50.0% 1 of 2", "{period} days");
+    }
+}
+
+#[tokio::test]
 async fn retention_can_be_limited_if_installs_lack_details() {
     let server = server();
     let mut install = sent_by("anna", ["1.0", "iOS", "iPhone 17"], Duration::days(5));

@@ -929,6 +929,7 @@ impl Snapshot<'_> {
 
     /// Who installed an app on each day of the range, and how many of them used it exactly so many days later.
     /// Someone who installs two apps counts for each of them, and has to come back to the same one.
+    /// Someone who installs an app again is not new, even if the first install was before the range.
     /// Only the first install has to be in the segment: someone who comes back may have a newer version by then.
     /// Days without new installs are left out.
     pub fn retention<const COUNT: usize>(
@@ -948,7 +949,11 @@ impl Snapshot<'_> {
         let mut query = self.transaction.prepare_cached(&format!(
             "SELECT received_at, app_id, user, ifnull({IN_SEGMENT}, 0) FROM events WHERE {IN_RANGE} AND name = ?8"
         ))?;
-        let mut rows = query.query(counted!(range, NEW_INSTALL))?;
+        let since_the_beginning = Range {
+            from: i64::MIN,
+            ..range.clone()
+        };
+        let mut rows = query.query(counted!(&since_the_beginning, NEW_INSTALL))?;
         while let Some(row) = rows.next()? {
             let install = (row.get(0)?, row.get(3)?);
             let first = installs.entry(user_of_app(row)?).or_insert(install);
@@ -959,7 +964,7 @@ impl Snapshot<'_> {
         // The day of the install, and on which of the days they came back.
         let mut users: HashMap<u64, (i64, [bool; COUNT])> = installs
             .into_iter()
-            .filter(|(_, (_, is_in_segment))| *is_in_segment)
+            .filter(|(_, (time, is_in_segment))| *time >= range.from && *is_in_segment)
             .map(|(user, (time, _))| (user, (time / DAY, [false; COUNT])))
             .collect();
         if users.is_empty() {
