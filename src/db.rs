@@ -944,8 +944,9 @@ impl Snapshot<'_> {
 
         // The time of the first install, and whether it is in the segment.
         let mut installs: HashMap<u64, (i64, bool)> = HashMap::new();
+        // An event without the version, platform or model gives NULL, which means that it is not in the segment.
         let mut query = self.transaction.prepare_cached(&format!(
-            "SELECT received_at, app_id, user, {IN_SEGMENT} FROM events WHERE {IN_RANGE} AND name = ?8"
+            "SELECT received_at, app_id, user, ifnull({IN_SEGMENT}, 0) FROM events WHERE {IN_RANGE} AND name = ?8"
         ))?;
         let mut rows = query.query(counted!(range, NEW_INSTALL))?;
         while let Some(row) = rows.next()? {

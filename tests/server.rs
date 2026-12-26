@@ -2122,6 +2122,30 @@ async fn retention_is_about_the_version_of_the_install() {
 }
 
 #[tokio::test]
+async fn retention_can_be_limited_if_installs_lack_details() {
+    let server = server();
+    let mut install = sent_by("anna", ["1.0", "iOS", "iPhone 17"], Duration::days(5));
+    install["type"] = json!("TelemetryDeck.Acquisition.newInstallDetected");
+    let batch = json!([
+        install,
+        played("anna", "S2", Duration::days(4)),
+        // Without a version, a platform and a model.
+        installed("ben", Duration::days(5)),
+    ]);
+    ingest(&server, "/v3/com.example/", &batch).await;
+    let next_day = async |query: &str| retention(&open(&server, &format!("/retention?{query}")).await)[0].clone();
+    assert_eq!(next_day("").await, "50.0% 1 of 2");
+    for query in [
+        "version=1.0",
+        "platform=iOS",
+        "model=iPhone+17",
+        "version=1.0&platform=iOS",
+    ] {
+        assert_eq!(next_day(query).await, "100.0% 1 of 1", "{query}");
+    }
+}
+
+#[tokio::test]
 async fn every_accent_color_has_a_style() {
     let server = server();
     let page = open(&server, "/appearance").await;

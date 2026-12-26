@@ -13,6 +13,10 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 - **Backups** and **Notifications** are now sections of the new **Settings** page, so the navigation is shorter. Their addresses stay the same.
 
+### Fixed
+
+- **Retention** can be filtered by version, platform and device even if some installs were sent without them. Before, the page only showed an error.
+
 ## [0.3.1]
 
 ### Changed
