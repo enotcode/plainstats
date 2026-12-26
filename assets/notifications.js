@@ -8,7 +8,12 @@ for (const form of document.querySelectorAll("[data-telegram]")) {
   };
   form.addEventListener("input", update);
   // The dialog resets the form when it is closed.
-  form.addEventListener("cleared", update);
+  form.addEventListener("cleared", () => {
+    update();
+    // The server drops what was not saved when it shows the page without the dialog.
+    // The dialog is also closed for a moment when the page opens it.
+    if ("draft" in form.dataset && !form.closest("dialog").open) location.reload();
+  });
   update();
 }
 

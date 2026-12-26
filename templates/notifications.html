@@ -49,7 +49,7 @@
     </div>
 
     <dialog class="dialog" id="connection" aria-labelledby="connection-title" closedby="any"{% if editing %} open{% endif %}>
-      <form class="grid gap-5" method="post" action="/notifications" data-telegram>
+      <form class="grid gap-5" method="post" action="/notifications" data-telegram{% if editing %} data-draft{% endif %}>
         <h2 class="text-xl font-semibold tracking-tight" id="connection-title">Telegram settings</h2>
         {% include "telegram_form.html" %}
         <div class="mt-1 flex gap-3">
