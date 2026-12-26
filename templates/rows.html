@@ -21,3 +21,6 @@
   <td class="cell max-sm:hidden"><span class="block max-w-40 truncate" title="{{ row.app }}">{{ row.app }}</span></td>
 </tr>
 {% endfor %}
+{% if has_skipped %}
+<tr class="border-t border-line max-sm:block" data-skipped><td class="cell text-muted max-sm:block" colspan="6">More events arrived here than Live can show at once. They are stored and counted.</td></tr>
+{% endif %}

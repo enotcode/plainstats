@@ -3,7 +3,8 @@
 {% import "icon.html" as icon %}
 {% block title %}Live events{% endblock %}
 {% block head %}  <meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false}'>
-  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
+  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>
+  <script src="{{ crate::assets::url("live.js") }}" defer></script>{% endblock %}
 {% block nav %}<a class="nav" href="/?app={{ app|urlencode }}">Overview</a>
           <a class="nav" href="/events?app={{ app|urlencode }}">Events</a>
           <a class="nav" href="/retention?app={{ app|urlencode }}">Retention</a>
@@ -42,7 +43,7 @@
             <th class="cell font-normal max-sm:hidden">App</th>
           </tr>
         </thead>
-        <tbody class="max-sm:block">{% include "rows.html" %}</tbody>
+        <tbody class="max-sm:block" data-live>{% include "rows.html" %}</tbody>
       </table>
       <section class="empty">
         {% if has_events %}

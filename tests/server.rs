@@ -1208,6 +1208,28 @@ async fn live_shows_what_arrived_last() {
 }
 
 #[tokio::test]
+async fn live_says_when_events_are_skipped() {
+    let server = server();
+    let batch =
+        |numbers: std::ops::Range<usize>| json!(numbers.map(|number| event(&format!("E{number}"))).collect::<Vec<_>>());
+    ingest(&server, "/v3/com.example/", &batch(0..200)).await;
+    let rows = open(&server, "/rows?after=0").await;
+    assert_eq!((count(&rows), rows.contains("data-skipped")), (200, false));
+
+    ingest(&server, "/v3/com.example/", &batch(200..401)).await;
+    for filter in ["", "&app=ABC&mode=test"] {
+        let rows = open(&server, &format!("/rows?after=200{filter}")).await;
+        assert_eq!((count(&rows), after(&rows)), (200, 401), "{filter}");
+        // The oldest is left out, so this comes last.
+        let (shown, skipped) = rows.split_once("data-skipped").unwrap();
+        assert!(count(shown) == 200 && count(skipped) == 0, "{filter}");
+        assert!(rows.contains(">E201 <") && !rows.contains(">E200 <"), "{filter}");
+    }
+    let page = open(&server, "/live").await;
+    assert!(!page.contains("data-skipped"), "older events are not new");
+}
+
+#[tokio::test]
 async fn unknown_pages_lead_back() {
     let server = server();
     let cookie = cookie(&server).await;

@@ -225,6 +225,8 @@ struct LivePage {
     after: i64,
     /// The rows arrived while the page was open.
     is_new: bool,
+    /// More arrived than there are rows.
+    has_skipped: bool,
     name_filter: String,
     rows: Vec<RowView>,
 }
@@ -248,6 +250,8 @@ struct RowsPart {
     after: i64,
     /// The rows arrived while the page was open.
     is_new: bool,
+    /// More arrived than there are rows.
+    has_skipped: bool,
     name_filter: String,
     rows: Vec<RowView>,
 }
@@ -281,6 +285,7 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
         },
         after: newest,
         is_new: false,
+        has_skipped: false,
         rows,
     }))
 }
@@ -293,16 +298,20 @@ pub async fn rows(State(app): State<App>, Query(parameters): Query<Parameters>) 
         .read(move |database| {
             let newest = database.newest_id()?;
             // A restored backup can have an older cursor than the open page.
-            let rows = database.latest(&filter, after.min(newest), ROW_LIMIT, RowView::from)?;
-            Ok((newest, rows))
+            // One more, to know whether there are others.
+            let mut rows = database.latest(&filter, after.min(newest), ROW_LIMIT + 1, RowView::from)?;
+            let has_skipped = rows.len() > ROW_LIMIT as usize;
+            rows.truncate(ROW_LIMIT as usize);
+            Ok((newest, rows, has_skipped))
         })
         .await;
-    respond(result.map(|(newest, rows)| RowsPart {
+    respond(result.map(|(newest, rows, has_skipped)| RowsPart {
         name_filter: parameters.name_filter(),
         app: parameters.app,
         mode: parameters.mode,
         after: newest,
         is_new: true,
+        has_skipped,
         rows,
     }))
 }
