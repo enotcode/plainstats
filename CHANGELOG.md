@@ -2,7 +2,7 @@
 
 What is new for those who use Plainstats, the newest version first. The format follows [Keep a Changelog](https://keepachangelog.com).
 
-## [Unreleased]
+## [0.3.1]
 
 ### Changed
 
