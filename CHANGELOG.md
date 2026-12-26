@@ -9,7 +9,12 @@ What is new for those who use Plainstats, the newest version first. The format f
 - Breakdowns of frequent events over long periods use less temporary space and run faster, especially when events have many parameters.
 - The menu for platforms, versions and devices is now called Filters and shows what is chosen next to it. On phones it is as wide as the page.
 - The page of an app without events has a button that opens Live, to check that the first event arrives.
+- **Notifications** first connects Telegram and then only shows the schedule. The bot and the chat can be changed with the gear button, and the current ones are used until the new ones are saved.
 - The bundled Caddy setup enables IPv6 on the Compose network. If you already use it, recreate the network as described in the README.
+
+### Fixed
+
+- Reloading **Notifications** after sending a form does not ask to send it again.
 
 ## [0.3.0]
 

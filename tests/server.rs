@@ -2127,16 +2127,49 @@ async fn notifications_are_optional_and_never_echo_the_token() {
     settings.notifications = true;
     let enabled = router(App::new(settings).unwrap());
     assert!(open(&enabled, "/").await.contains("/notifications"));
-    let form = "token=123%3Ahidden&chat=-123&daily=on&daily_time=09%3A00&weekly_time=12%3A00&weekday=2&offset=420";
-    let (status, body) = post(&enabled, "/notifications", &format!("action=save&{form}")).await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert!(body.contains("Settings saved."));
-    for html in [body, open(&enabled, "/notifications").await] {
-        assert!(!html.contains("123:hidden"));
-        assert!(html.contains("value=\"-123\""));
-        assert!(html.contains("name=\"daily\" checked"));
-    }
-    post(&enabled, "/notifications", &format!("action=disconnect&{form}")).await;
+    let page = open(&enabled, "/notifications").await;
+    assert!(page.contains(">Connect</button>") && !page.contains("Save schedule"));
+
+    // A redirect, so loading the page again does not send the form again. The message is shown once.
+    let send = async |form: &str| post(&enabled, "/notifications", form).await;
+    let to = |path: &str| (StatusCode::SEE_OTHER, path.to_owned());
+    let dialog = "/notifications?dialog=connection";
+    assert_eq!(send("action=test&token=123%3Ahidden&chat=mine").await, to(dialog));
+    let page = open(&enabled, dialog).await;
+    assert!(page.contains("Enter a numeric chat ID.") && page.contains("value=\"mine\""));
+    assert!(page.contains("data-has-token") && !page.contains("123:hidden"));
+    assert!(!open(&enabled, dialog).await.contains("Enter a numeric chat ID."));
+    let schedule = "action=schedule&daily=on&daily_time=08%3A30&weekly_time=12%3A00&weekday=2&offset=420";
+    assert_eq!(send(schedule).await, to("/notifications"));
+    assert!(
+        open(&enabled, "/notifications")
+            .await
+            .contains("Connect Telegram first.")
+    );
+
+    // As if Telegram had confirmed it.
+    let schedules = json!([{"at": "09:00", "sent": null, "part": 0, "pending": null, "error": "", "retry": 0, "since": null},
+        {"at": "09:00", "sent": null, "part": 0, "pending": null, "error": "", "retry": 0, "since": null}]);
+    let saved = json!({"token": "123:hidden", "chat": "-123", "offset": 0, "weekday": 0, "schedules": schedules});
+    Database::open(&path)
+        .unwrap()
+        .save_setting("telegram", &saved.to_string())
+        .unwrap();
+    assert_eq!(send(schedule).await, to("/notifications"));
+    let page = open(&enabled, "/notifications").await;
+    assert!(page.contains("Schedule saved.") && page.contains("name=\"daily\" checked"));
+    assert!(page.contains("value=\"08:30\"") && page.contains("value=\"-123\"") && !page.contains("123:hidden"));
+    assert!(!page.contains("aria-labelledby=\"connection-title\" closedby=\"any\" open"));
+    assert!(!open(&enabled, "/notifications").await.contains("Schedule saved."));
+
+    // What is wrong with a new connection is shown in the dialog, and the current one stays.
+    assert_eq!(send("action=connect&token=wrong&chat=-456").await, to(dialog));
+    let page = open(&enabled, dialog).await;
+    assert!(page.contains("Enter a valid bot token.") && page.contains("closedby=\"any\" open"));
+    assert!(open(&enabled, "/notifications").await.contains(">-123</span>"));
+
+    assert_eq!(send("action=disconnect").await, to("/notifications"));
+    assert!(open(&enabled, "/notifications").await.contains(">Connect</button>"));
     assert!(
         !db::read(&path, |db| db.setting("telegram"))
             .unwrap()

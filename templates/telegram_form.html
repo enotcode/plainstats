@@ -1,0 +1,18 @@
+{# Connects a bot to a chat. Shown as steps on the page, or in a dialog to change it. #}
+        {# Enter does the same as Connect, not the first button that is visible. #}
+        <button name="action" value="connect" hidden></button>
+        <div>
+          <label class="block font-semibold" for="token">{% if !settings.is_connected() %}1. {% endif %}Bot token</label>
+          <p id="token-help" class="mt-1 text-sm text-muted">{% if settings.is_connected() %}Leave it blank to keep the current bot.{% else %}Create a bot with <a class="link" href="https://t.me/BotFather" target="_blank" rel="noreferrer">@BotFather</a> and paste its token.{% endif %} The database and its backups include it.</p>
+          <input class="field" type="password" id="token" name="token" autocomplete="new-password" aria-describedby="token-help" placeholder="{% if has_token %}Entered · leave blank to keep{% else %}Token from @BotFather{% endif %}"{% if has_token %} data-has-token{% else %} required{% endif %}>
+        </div>
+        <div>
+          <label class="block font-semibold" for="chat">{% if !settings.is_connected() %}2. {% endif %}Chat ID</label>
+          <p id="chat-help" class="mt-1 text-sm text-muted">Send your bot a message, then use Find chat to get the ID.</p>
+          <div class="mt-1.5 flex gap-2">
+            <input class="field mt-0 min-w-0" id="chat" name="chat" value="{{ chat }}" autocomplete="off" placeholder="Enter chat ID" aria-describedby="chat-help" required>
+            <button class="button-quiet shrink-0 border border-line text-ink enabled:hover:border-accent disabled:cursor-default disabled:opacity-50" name="action" value="discover" formnovalidate>Find chat</button>
+          </div>
+          <button class="link mt-3 cursor-pointer text-sm font-semibold disabled:cursor-default disabled:text-muted disabled:no-underline" name="action" value="test">Send test message</button>
+        </div>
+        {% if let Some(message) = message %}<p class="text-sm font-semibold{% if message.is_error %} text-danger{% endif %}" role="{% if message.is_error %}alert{% else %}status{% endif %}">{{ message.text }}</p>{% endif %}

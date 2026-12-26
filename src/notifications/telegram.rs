@@ -20,6 +20,10 @@ fn request(token: &str, method: &str, content: &str, body: &[u8]) -> Result<Valu
         .map_err(|_| "Could not reach Telegram.")?;
     let response: Value = serde_json::from_slice(&bytes).map_err(|_| "Invalid Telegram response.")?;
     if response["ok"] != true {
+        // The answers to a wrong token do not say what is wrong.
+        if matches!(response["error_code"].as_i64(), Some(401 | 404)) {
+            return Err("Telegram does not know this bot token.".into());
+        }
         return Err(response["description"]
             .as_str()
             .unwrap_or("Telegram rejected the request.")
@@ -43,6 +47,12 @@ pub fn discover(token: &str) -> Result<String, String> {
         .find_map(|entry| entry["message"]["chat"]["id"].as_i64())
         .ok_or("No recent message found. Send the bot a message and try again.")?;
     Ok(chat.to_string())
+}
+
+/// Whether the bot exists and can see the chat, without sending anything.
+pub fn check(token: &str, chat: i64) -> Result<(), String> {
+    let body = serde_json::json!({"chat_id":chat}).to_string();
+    request(token, "getChat", "application/json", body.as_bytes()).map(drop)
 }
 
 pub fn test(token: &str, chat: i64) -> Result<(), String> {

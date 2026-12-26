@@ -1,3 +1,17 @@
+// Only offers what can work with what is typed. The server checks it too.
+for (const form of document.querySelectorAll("[data-telegram]")) {
+  const { token, chat } = form.elements;
+  const update = () => {
+    const hasToken = "hasToken" in token.dataset || token.value.trim() !== "";
+    form.querySelector('[value="discover"]').disabled = !hasToken;
+    form.querySelector('[value="test"]').disabled = !hasToken || !chat.value.trim();
+  };
+  form.addEventListener("input", update);
+  // The dialog resets the form when it is closed.
+  form.addEventListener("cleared", update);
+  update();
+}
+
 // Keep the original form controls for submission and for browsers without scripts.
 (() => {
   const template = document.querySelector("#choice");

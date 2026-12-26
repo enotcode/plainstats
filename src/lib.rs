@@ -84,6 +84,7 @@ pub struct App {
     /// Held while an icon is fetched.
     icons: Arc<tokio::sync::Mutex<()>>,
     notifications: Arc<tokio::sync::Mutex<()>>,
+    notification_draft: Arc<Mutex<notifications::Draft>>,
     backups: Arc<Mutex<backups::Progress>>,
 }
 
@@ -107,6 +108,7 @@ impl App {
             login_limit: Arc::new(Limiter::new(MAX_WRONG_PASSWORDS, WRONG_PASSWORD_INTERVAL)),
             icons: Arc::default(),
             notifications: Arc::default(),
+            notification_draft: Arc::default(),
             backups: Arc::default(),
         })
     }

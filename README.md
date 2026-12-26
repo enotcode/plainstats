@@ -201,15 +201,18 @@ Set them in the file `.env` in the directory you start Plainstats from, or as en
 
 Set `PLAINSTATS_NOTIFICATIONS=true` and restart Plainstats. With Docker Compose, run `docker compose up -d` to apply the change.
 
-1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and follow the prompts. Use a dedicated bot and paste its token into **Notifications**. Finding a chat discards older pending bot updates.
-2. Start a conversation with your bot or add it to a group and send it a command. Click **Find chat**. Check the suggested ID carefully, since anyone can message a public bot. You can also enter the numeric chat ID yourself, including the minus sign for a group.
-3. Click **Send test message** and check that it arrived in the intended chat. Choose a fixed UTC offset, enable daily or weekly delivery or both, and **Save settings**. Adjust the offset yourself when daylight saving time changes.
+1. Open [@BotFather](https://t.me/BotFather) in Telegram, send `/newbot` and follow the prompts. Use a dedicated bot and paste its token into **Notifications**.
+2. Start a conversation with your bot or add it to a group and send it a command. Click **Find chat**, which discards older pending bot updates. Check the suggested ID carefully, since anyone can message a public bot. You can also enter the numeric chat ID yourself, including the minus sign for a group.
+3. Click **Send test message** and check that it arrived in the intended chat, then **Connect**.
+4. Choose a fixed UTC offset, enable daily or weekly delivery or both, and **Save schedule**. Adjust the offset yourself when daylight saving time changes.
 
 Each report covers the last one or seven complete UTC days at the scheduled time. It compares production users, sessions and new installs with the previous period for each app. The chart sums daily user counts across apps. Weekly reports also show active users over 7 and 30 days. Long reports are split into several messages.
 
 After downtime the server sends only the latest missed report for each schedule. Delivery errors appear in **Notifications** and are retried after five minutes. If Telegram accepted a message but the server lost the confirmation, a retry may deliver it twice.
 
-**Keep backups private.** Finding a chat or testing saves a new token in the database. Replacing the token pauses both schedules. **Disconnect and remove token** stops delivery and clears the current settings. Restoring an older backup can restore the token and schedules. Revoke the token with @BotFather if needed.
+To use another bot or chat, open the settings with the gear button. The current connection works until the new one is saved, and the schedules stay on.
+
+**Keep backups private.** The database contains the token once the bot is connected. **Disconnect and remove token** stops delivery and clears the current settings. Restoring an older backup can restore the token and schedules. Revoke the token with @BotFather if needed.
 
 ## Before you put it on the internet
 

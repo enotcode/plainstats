@@ -5,9 +5,13 @@ mod telegram;
 
 use crate::{App, blocking_result, web::respond};
 use askama::Template;
-use axum::{Form, extract::State, response::Response};
+use axum::{
+    Form,
+    extract::{Query, State},
+    response::{IntoResponse, Redirect, Response},
+};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::{sync::MutexGuard, time::Duration};
 use time::{OffsetDateTime, Time, macros::format_description};
 
 tokio::task_local! {pub(crate) static VISIBLE:bool;}
@@ -102,39 +106,100 @@ async fn save(app: &App, settings: &Settings) -> Result<(), String> {
     app.write(move |db| db.save_setting("telegram", &value)).await
 }
 
+impl Settings {
+    fn is_connected(&self) -> bool {
+        !self.token.is_empty() && !self.chat.is_empty()
+    }
+
+    /// Keeps the schedules, but nothing that was due before goes to the new chat.
+    fn connect(&mut self, token: String, chat: i64, now: i64) -> Result<(), String> {
+        let chat = chat.to_string();
+        let changed = self.token != token || self.chat != chat;
+        for schedule in &mut self.schedules {
+            schedule.configure(schedule.since.is_some(), schedule.at.clone(), changed, now)?;
+        }
+        self.token = token;
+        self.chat = chat;
+        Ok(())
+    }
+}
+
+#[derive(Clone)]
+struct Message {
+    text: String,
+    is_error: bool,
+}
+
+/// A connection that is not saved yet, so the current one works until the new one does.
+#[derive(Default)]
+pub struct Draft {
+    token: String,
+    chat: String,
+    /// Shown once, by the page that follows the form.
+    message: Option<Message>,
+}
+
+fn draft(app: &App) -> MutexGuard<'_, Draft> {
+    app.notification_draft.lock().unwrap_or_else(|error| error.into_inner())
+}
+
 #[derive(Template)]
 #[template(path = "notifications.html")]
 struct Page {
     settings: Settings,
-    message: String,
+    /// The dialog that changes the connection is open.
+    editing: bool,
+    /// Never shown, only whether there is one.
+    has_token: bool,
+    chat: String,
+    message: Option<Message>,
     offsets: Vec<(i64, String)>,
 }
-fn view(settings: Settings, message: String) -> Page {
-    let offsets = (-720i64..=840)
-        .step_by(15)
-        .map(|m| {
-            (
-                m,
-                format!(
-                    "UTC{}{:02}:{:02}",
-                    if m < 0 { "-" } else { "+" },
-                    m.abs() / 60,
-                    m.abs() % 60
-                ),
-            )
-        })
-        .collect();
-    Page {
-        settings,
-        message,
-        offsets,
-    }
-}
-pub async fn page(State(app): State<App>) -> Response {
-    respond(load(&app).await.map(|s| view(s, String::new())))
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct Parameters {
+    /// Only "connection".
+    dialog: String,
 }
 
-#[derive(Deserialize)]
+pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
+    let settings = load(&app).await;
+    respond(settings.map(|settings| {
+        let editing = settings.is_connected() && parameters.dialog == "connection";
+        let mut draft = draft(&app);
+        let message = draft.message.take();
+        if settings.is_connected() && !editing {
+            // The dialog was closed.
+            *draft = Draft::default();
+        }
+        Page {
+            editing,
+            has_token: !draft.token.is_empty() || !settings.token.is_empty(),
+            chat: if draft.chat.is_empty() {
+                settings.chat.clone()
+            } else {
+                draft.chat.clone()
+            },
+            message,
+            offsets: offsets(),
+            settings,
+        }
+    }))
+}
+
+fn offsets() -> Vec<(i64, String)> {
+    (-720i64..=840)
+        .step_by(15)
+        .map(|m| {
+            let sign = if m < 0 { "-" } else { "+" };
+            (m, format!("UTC{sign}{:02}:{:02}", m.abs() / 60, m.abs() % 60))
+        })
+        .collect()
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
 pub struct Changes {
     action: String,
     token: String,
@@ -150,89 +215,112 @@ fn now() -> i64 {
     OffsetDateTime::now_utc().unix_timestamp() / 60
 }
 
-async fn apply(app: &App, s: &mut Settings, f: Changes) -> Result<String, String> {
-    if f.action == "disconnect" {
-        *s = Settings::default();
-        save(app, s).await?;
-        return Ok("Disconnected.".into());
+fn is_valid_token(token: &str) -> bool {
+    token.len() <= 200 && token.contains(':') && token.bytes().all(|b| b.is_ascii_alphanumeric() || b":_-".contains(&b))
+}
+
+fn numeric(chat: &str) -> Result<i64, String> {
+    chat.parse().map_err(|_| "Enter a numeric chat ID.".into())
+}
+
+/// What the form for the connection does.
+async fn change_connection(app: &App, s: &mut Settings, f: &Changes) -> Result<String, String> {
+    let typed = f.token.trim();
+    if !typed.is_empty() && !is_valid_token(typed) {
+        return Err("Enter a valid bot token.".into());
     }
-    let token = f.token.trim();
-    if !token.is_empty() && token != s.token {
-        if token.len() > 200
-            || !token.contains(':')
-            || !token.bytes().all(|b| b.is_ascii_alphanumeric() || b":_-".contains(&b))
-        {
-            return Err("Enter a valid bot token.".into());
+    let token = {
+        let mut draft = draft(app);
+        draft.chat = f.chat.trim().into();
+        if !typed.is_empty() {
+            draft.token = typed.into();
         }
-        *s = Settings {
-            token: token.into(),
-            ..Default::default()
-        };
-        if matches!(f.action.as_str(), "discover" | "test") {
-            save(app, s).await?;
+        if draft.token.is_empty() {
+            s.token.clone()
+        } else {
+            draft.token.clone()
         }
-    }
-    if s.token.is_empty() {
+    };
+    if token.is_empty() {
         return Err("Enter a bot token first.".into());
     }
-    let token = s.token.clone();
-    let chat = f.chat.trim();
+    if f.action == "discover" {
+        // Never enable delivery to a chat until the owner confirms it.
+        let found = blocking_result(move || telegram::discover(&token)).await?;
+        draft(app).chat = found;
+        return Ok("This chat sent the latest message. Send a test message to make sure it is yours.".into());
+    }
+    let chat = numeric(f.chat.trim())?;
+    if f.action == "test" {
+        blocking_result(move || telegram::test(&token, chat)).await?;
+        return Ok("Test message sent. Check that it arrived in the right chat.".into());
+    }
+    let checked = token.clone();
+    blocking_result(move || telegram::check(&checked, chat)).await?;
+    s.connect(token, chat, now())?;
+    save(app, s).await?;
+    Ok("Telegram is connected.".into())
+}
+
+async fn change_schedule(app: &App, s: &mut Settings, f: Changes) -> Result<String, String> {
+    if !s.is_connected() {
+        return Err("Connect Telegram first.".into());
+    }
+    if !(0..7).contains(&f.weekday) || !(-720..=840).contains(&f.offset) || f.offset % 15 != 0 {
+        return Err("Invalid schedule.".into());
+    }
+    let moved = s.offset != f.offset;
+    let now = now();
+    s.schedules[0].configure(f.daily.is_some(), f.daily_time, moved, now)?;
+    s.schedules[1].configure(f.weekly.is_some(), f.weekly_time, moved || s.weekday != f.weekday, now)?;
+    s.offset = f.offset;
+    s.weekday = f.weekday;
+    save(app, s).await?;
+    Ok("Schedule saved.".into())
+}
+
+async fn apply(app: &App, s: &mut Settings, f: Changes) -> Result<String, String> {
     match f.action.as_str() {
-        "discover" => {
-            // Never enable delivery to a chat until the owner confirms it.
-            s.chat = blocking_result(move || telegram::discover(&token)).await?;
-            Ok("Suggested chat from the latest message. Verify the ID before saving.".into())
+        "discover" | "test" | "connect" => change_connection(app, s, &f).await,
+        "schedule" => change_schedule(app, s, f).await,
+        "test_saved" => {
+            let (token, chat) = (s.token.clone(), numeric(&s.chat)?);
+            blocking_result(move || telegram::test(&token, chat)).await?;
+            Ok("Test message sent.".into())
         }
-        "test" => {
-            let id: i64 = chat.parse().map_err(|_| "Enter a numeric chat ID.")?;
-            s.chat = id.to_string();
-            blocking_result(move || telegram::test(&token, id)).await?;
-            Ok("Test message sent. Save to keep your changes.".into())
-        }
-        "save" => {
-            if chat.parse::<i64>().is_err() {
-                return Err("Enter a numeric chat ID.".into());
-            }
-            if !(0..7).contains(&f.weekday) || !(-720..=840).contains(&f.offset) || f.offset % 15 != 0 {
-                return Err("Invalid schedule.".into());
-            }
-            let changed = s.offset != f.offset || s.chat != chat;
-            let now = now();
-            s.schedules[0].configure(f.daily.is_some(), f.daily_time, changed, now)?;
-            s.schedules[1].configure(
-                f.weekly.is_some(),
-                f.weekly_time,
-                changed || s.weekday != f.weekday,
-                now,
-            )?;
-            s.chat = chat.into();
-            s.offset = f.offset;
-            s.weekday = f.weekday;
-            save(app, s).await?;
-            Ok("Settings saved.".into())
+        "disconnect" => {
+            save(app, &Settings::default()).await?;
+            *draft(app) = Draft::default();
+            Ok("Telegram is disconnected, and its token is removed.".into())
         }
         _ => Err("Unknown action.".into()),
     }
 }
 
+/// Always answers with a redirect, so loading the page again does not send the form again.
 pub async fn update(State(app): State<App>, Form(form): Form<Changes>) -> Response {
     let _guard = app.notifications.lock().await;
-    let result = async {
-        let mut s = load(&app).await?;
-        let testing = form.action == "test";
-        match apply(&app, &mut s, form).await {
-            Ok(message) => Ok(view(s, message)),
-            Err(error) => {
-                let mut saved = load(&app).await?;
-                if testing {
-                    saved.chat = s.chat;
-                }
-                Ok(view(saved, error))
-            }
-        }
-    }
-    .await;
-    respond(result)
+    let mut settings = match load(&app).await {
+        Ok(settings) => settings,
+        Err(error) => return respond::<Page>(Err(error)),
+    };
+    let action = form.action.clone();
+    let result = apply(&app, &mut settings, form).await;
+    // Without a connection, the page has the same form without a dialog.
+    let stays_open = match action.as_str() {
+        "discover" | "test" => true,
+        "connect" => result.is_err(),
+        _ => false,
+    };
+    let is_error = result.is_err();
+    let (Ok(text) | Err(text)) = result;
+    draft(&app).message = Some(Message { text, is_error });
+    Redirect::to(if stays_open {
+        "/notifications?dialog=connection"
+    } else {
+        "/notifications"
+    })
+    .into_response()
 }
 
 async fn tick(
@@ -426,6 +514,30 @@ mod tests {
         tick(&app, minute + 6, |_, _, _, _| panic!("duplicate")).await.unwrap();
         drop(app);
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_new_connection_keeps_the_schedules_but_not_what_was_due() {
+        let mut settings = Settings::default();
+        settings.connect("1:a".into(), -5, 10).unwrap();
+        assert!(settings.is_connected() && settings.schedules.iter().all(|schedule| schedule.since.is_none()));
+        settings.schedules[0] = Schedule {
+            since: Some(20),
+            at: "08:30".into(),
+            sent: Some(3),
+            pending: Some(4),
+            error: "Offline".into(),
+            ..Default::default()
+        };
+        settings.connect("1:a".into(), -5, 30).unwrap();
+        assert_eq!(
+            (settings.schedules[0].since, settings.schedules[0].pending),
+            (Some(20), Some(4))
+        );
+        settings.connect("1:a".into(), -6, 40).unwrap();
+        let daily = &settings.schedules[0];
+        assert_eq!((daily.since, daily.sent, daily.pending), (Some(40), Some(3), None));
+        assert!(daily.at == "08:30" && daily.error.is_empty() && settings.schedules[1].since.is_none());
     }
 
     #[test]
