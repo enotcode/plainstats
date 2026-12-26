@@ -25,6 +25,31 @@
   }
 }
 
+/* The choices under Appearance. Set for the page by assets/theme.js, and for each choice by its template. */
+[data-accent="green"] {
+  --color-accent: light-dark(#0b7a63, #45c7a6);
+}
+
+[data-accent="blue"] {
+  --color-accent: light-dark(#1f5fbf, #7ab2ff);
+}
+
+[data-accent="violet"] {
+  --color-accent: light-dark(#6d45c4, #b9a0ff);
+}
+
+[data-accent="pink"] {
+  --color-accent: light-dark(#b02a70, #ff94c4);
+}
+
+[data-accent="amber"] {
+  --color-accent: light-dark(#865500, #e6b04c);
+}
+
+[data-accent="graphite"] {
+  --color-accent: light-dark(#465457, #b7c4c5);
+}
+
 @utility cell {
   @apply px-3 py-2 first:pl-0 last:pr-0;
 }
@@ -54,7 +79,7 @@
   @apply flex shrink-0 items-center gap-2.5 border-b-2 border-transparent py-2.5 text-sm whitespace-nowrap text-muted hover:text-ink aria-[current=page]:border-accent aria-[current=page]:font-semibold aria-[current=page]:text-ink focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent lg:rounded-md lg:border-b-0 lg:px-3 lg:py-2 lg:text-base lg:hover:bg-line/50 lg:aria-[current=page]:bg-line/70;
 
   & > svg {
-    @apply size-4.5 shrink-0 fill-none stroke-current stroke-2;
+    @apply hidden size-4.5 shrink-0 fill-none stroke-current stroke-2 sm:block;
     stroke-linecap: round;
     stroke-linejoin: round;
   }

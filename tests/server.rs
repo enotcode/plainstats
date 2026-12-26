@@ -2122,6 +2122,20 @@ async fn retention_is_about_the_version_of_the_install() {
 }
 
 #[tokio::test]
+async fn every_accent_color_has_a_style() {
+    let server = server();
+    let page = open(&server, "/appearance").await;
+    assert!(page.contains("href=\"/appearance\" aria-current=\"page\""));
+    let styles = include_str!("../assets/app.css");
+    let accents: Vec<_> = page.split("name=\"accent\" value=\"").skip(1).collect();
+    assert_eq!(accents.len(), 6);
+    for accent in accents {
+        let accent = accent.split('"').next().unwrap();
+        assert!(styles.contains(&format!("[data-accent={accent}]")), "{accent}");
+    }
+}
+
+#[tokio::test]
 async fn notifications_are_optional_and_never_echo_the_token() {
     let disabled = server();
     let page = open(&disabled, "/backups").await;

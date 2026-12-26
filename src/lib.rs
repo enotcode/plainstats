@@ -1,6 +1,7 @@
 //! Lightweight self-hosted analytics that accepts events from TelemetryDeck SDKs.
 
 pub mod app_form;
+pub mod appearance;
 pub mod apps;
 pub mod assets;
 pub mod backups;
@@ -210,6 +211,7 @@ pub fn router(app: App) -> Router {
         .route("/apps/{id}/delete", post(apps::delete))
         // The first section. The others have their own addresses too, so links to them keep working.
         .route("/settings", get(async || Redirect::to("/backups")))
+        .route("/appearance", get(appearance::page))
         .route("/backups", get(backups::page).post(backups::create_now))
         .route("/backups/list", get(backups::list_only))
         .route("/backups/settings", post(backups::update))

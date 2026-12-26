@@ -4,6 +4,10 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Settings → Appearance:** choose the accent color of charts, links and selected items. Green stays the default, and the choice is saved in the browser.
+
 ### Changed
 
 - **Backups** and **Notifications** are now sections of the new **Settings** page, so the navigation is shorter. Their addresses stay the same.
