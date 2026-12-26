@@ -65,7 +65,7 @@ The database is in the volume `plainstats_data`. See [Update](#update) for how t
 
 Whichever proxy you use, it should:
 
-- **Use HTTPS** for the domain. Otherwise the password is sent unencrypted.
+- **Use HTTPS** for the domain. Otherwise the password and the token for agents are sent unencrypted.
 - **Keep the `Host` header and set `X-Forwarded-Proto`.** Otherwise the dashboard may reject changes or show a wrong base URL.
 - **Add the address of the client at the end of `X-Forwarded-For`.** Plainstats limits requests per address. Without this header, all devices share the limits, and anyone who tries wrong passwords can keep you from logging in.
 - **Accept requests of up to 32 MB.**
@@ -108,6 +108,7 @@ Plainstats only believes `X-Forwarded-For` if the request comes from a private a
 
 - **Events:** each address can send 600 batches per minute. More are answered with status 503 and `Retry-After`, as when the server is busy, so SDKs can send them again later. Many devices can share an address, for example in a mobile network: if you have very many users, raise `PLAINSTATS_RATE_LIMIT`.
 - **Login:** after 10 wrong passwords, an address can try one more per minute. Until then, the right one is refused too. Restarting Plainstats resets this.
+- **Agents:** the same goes for wrong [tokens](#ask-an-agent-mcp), counted separately from passwords. They are answered with status 429.
 
 IPv6 addresses count per /64 network. The addresses are only kept in memory. This does not stop an attack from very many addresses: for that, use the protection of your hosting provider or a CDN.
 
@@ -214,6 +215,25 @@ To use another bot or chat, open the settings with the gear button. The current 
 
 **Keep backups private.** The database contains the token once the bot is connected. **Disconnect and remove token** stops delivery and clears the current settings. Restoring an older backup can restore the token and schedules. Revoke the token with @BotFather if needed.
 
+### Ask an agent (MCP)
+
+Agents such as Claude Code can read the statistics and answer questions like "How was the last week for all apps?" or "Is retention better since version 1.4?". The server has an [MCP](https://modelcontextprotocol.io) endpoint for this at `/mcp`, so there is nothing else to install.
+
+1. Open **Settings → MCP** and click **Create token**. The token is shown only once.
+2. Copy the command for Claude Code from the page and run it:
+
+   ```sh
+   claude mcp add --scope user --transport http plainstats https://stats.example.com/mcp --header "Authorization: Bearer <token>"
+   ```
+
+Other clients need the address, and the token in the header `Authorization: Bearer <token>`. Those that can only connect with OAuth are not supported.
+
+Agents get the same numbers as the dashboard, with the same periods and filters: the overview, events and their parameters, retention, and the versions, platforms and devices to choose from. They cannot change anything, and do not see single events or user identifiers. What they read is sent to the provider of the agent.
+
+- There is one token at a time, for all apps. Only its hash is stored. **Revoke token** ends the access at once. Changing the password does not.
+- Restoring a backup keeps the current token, so a revoked one does not become valid again.
+- The names and values in events come from outside, since anyone who knows the keys of an app can send them. Plainstats cuts long values and tells the agent not to follow instructions in them, but this is no guarantee. Be careful if the same agent can also change something important.
+
 ## Before you put it on the internet
 
 - [Set up the proxy](#set-up-the-proxy) with HTTPS and the headers it needs.
@@ -243,7 +263,7 @@ To use another bot or chat, open the settings with the gear button. The current 
 - There is one login, and everyone who has it can see and change everything.
 - Only one server can use a database. It has to be on a disk of that server, not on a network drive: SQLite does not support that in the mode Plainstats uses.
 - Events are kept until you delete their app. There is no way to delete only old ones, or those of one user.
-- There is no API to read the statistics. To use the data elsewhere, download a backup: it is a normal SQLite file.
+- Besides [MCP](#ask-an-agent-mcp), there is no API to read the statistics. To use the data elsewhere, download a backup: it is a normal SQLite file.
 - Of the TelemetryDeck API, only sending events with v3 is supported, not v1, v2 or queries.
 - An event can have up to 1 MB, and its name and the names of its parameters up to 1000 bytes. As in the original API, one invalid event rejects its whole batch. The status is then 422.
 
@@ -259,6 +279,7 @@ These can change with any version, so do not build on them:
 
 - The tables in the database, which matters if you read it with other programs
 - The addresses and the HTML of the dashboard, except `/health`
+- The tools for agents and the format of their answers. The address `/mcp` stays the same
 - Whether an older version can open the database of a newer one
 
 ## Development

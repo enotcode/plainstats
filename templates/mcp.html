@@ -1,0 +1,33 @@
+{% extends "settings.html" %}
+{% import "key.html" as key %}
+{% block title %}MCP{% endblock %}
+{% block mcp_current %} aria-current="page"{% endblock %}
+{% block head %}<script src="{{ crate::assets::url("apps.js") }}" defer></script>{% endblock %}
+{% block section %}
+    <div class="max-w-3xl">
+      <h2 class="flex min-h-10.5 items-center text-xl font-semibold tracking-tight">MCP</h2>
+      <p class="mt-2 max-w-prose text-muted">Ask an agent such as Claude Code about your statistics. It can read the numbers of all apps, but not single events or users, and it cannot change anything.</p>
+      {% if let Some(token) = new_token %}
+      <h3 class="mt-9 text-lg font-semibold tracking-tight">Copy your token now</h3>
+      <p class="mt-1 text-muted" role="status">It is not shown again.</p>
+      <dl class="mt-5 border-b border-line">
+        {% call key::row("Token", token) %}{% endcall %}
+        {% call key::row("Address", address) %}{% endcall %}
+        {% call key::row("Claude Code", self.command(token)) %}{% endcall %}
+      </dl>
+      <p class="mt-4 max-w-prose text-sm text-muted">Run the command to connect Claude Code. Other agents need the address, and the token in the header <code class="font-mono">Authorization: Bearer</code>.</p>
+      {% else if let Some(created) = created %}
+      <dl class="mt-9 border-b border-line">
+        {% call key::row("Address", address) %}{% endcall %}
+      </dl>
+      <p class="mt-4 max-w-prose">Agents with the token of {{ created }} have access. <span class="text-muted">If you lost it, revoke it and create a new one.</span></p>
+      {% endif %}
+      <form class="mt-7" method="post" action="/settings/mcp">
+        {% if created.is_some() %}
+        <button class="cursor-pointer font-semibold text-danger underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-danger" name="action" value="revoke">Revoke token</button>
+        {% else %}
+        <button class="button" name="action" value="create">Create token</button>
+        {% endif %}
+      </form>
+    </div>
+{% endblock %}

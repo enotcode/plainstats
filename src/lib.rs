@@ -16,6 +16,7 @@ pub mod icons;
 pub mod ingest;
 pub mod limit;
 pub mod login;
+pub mod mcp;
 pub mod notifications;
 pub mod overview;
 pub mod remember;
@@ -66,7 +67,7 @@ const MAX_READERS: usize = 4;
 /// How many of them can be slow, so there is always room for the other pages.
 const MAX_SLOW_READERS: usize = 2;
 
-/// How many wrong passwords one address may try at once, and how long until it may try one more.
+/// How many wrong passwords, or tokens of agents, one address may try at once, and how long until it may try one more.
 const MAX_WRONG_PASSWORDS: u32 = 10;
 const WRONG_PASSWORD_INTERVAL: Duration = Duration::from_secs(60);
 
@@ -83,6 +84,10 @@ pub struct App {
     /// Batches of events per address, or `None` without a limit.
     ingest_limit: Option<Arc<Limiter>>,
     login_limit: Arc<Limiter>,
+    /// On its own, so an agent with an old token does not keep its owner from logging in.
+    mcp_limit: Arc<Limiter>,
+    /// Until the page has shown it.
+    new_mcp_token: Arc<Mutex<Option<mcp::settings::NewToken>>>,
     /// Held while an icon is fetched.
     icons: Arc<tokio::sync::Mutex<()>>,
     notifications: Arc<tokio::sync::Mutex<()>>,
@@ -108,6 +113,8 @@ impl App {
             batches: Arc::new(Semaphore::new(MAX_BATCHES)),
             ingest_limit,
             login_limit: Arc::new(Limiter::new(MAX_WRONG_PASSWORDS, WRONG_PASSWORD_INTERVAL)),
+            mcp_limit: Arc::new(Limiter::new(MAX_WRONG_PASSWORDS, WRONG_PASSWORD_INTERVAL)),
+            new_mcp_token: Arc::default(),
             icons: Arc::default(),
             notifications: Arc::default(),
             notification_draft: Arc::default(),
@@ -185,6 +192,13 @@ pub fn router(app: App) -> Router {
         .layer(DefaultBodyLimit::max(MAX_BODY_BYTES))
         .layer(cors);
 
+    let agents = Router::new().route(
+        "/mcp",
+        post(mcp::handle)
+            .layer(DefaultBodyLimit::max(mcp::MAX_BODY_BYTES))
+            .layer(middleware::from_fn_with_state(app.clone(), mcp::protect)),
+    );
+
     let filtered = Router::new()
         .route("/", get(overview::page))
         .route("/events", get(events::page))
@@ -211,6 +225,7 @@ pub fn router(app: App) -> Router {
         .route("/apps/{id}/delete", post(apps::delete))
         // The first section. The others have their own addresses too, so links to them keep working.
         .route("/settings", get(async || Redirect::to("/backups")))
+        .route("/settings/mcp", get(mcp::settings::page).post(mcp::settings::update))
         .route("/appearance", get(appearance::page))
         .route("/backups", get(backups::page).post(backups::create_now))
         .route("/backups/list", get(backups::list_only))
@@ -233,7 +248,7 @@ pub fn router(app: App) -> Router {
         .route("/assets/{name}", get(assets::asset))
         .layer(middleware::from_fn(web::guard));
 
-    ingest.merge(dashboard).with_state(app)
+    ingest.merge(agents).merge(dashboard).with_state(app)
 }
 
 #[cfg(test)]

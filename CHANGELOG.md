@@ -6,6 +6,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Added
 
+- **Settings → MCP:** agents such as Claude Code can read the statistics and answer questions about them. Create a token there and connect the agent to `/mcp`. The access is read-only, off until there is a token, and can be revoked at any time.
 - **Settings → Appearance:** choose the accent color of charts, links and selected items. Green stays the default, and the choice is saved in the browser.
 
 ### Changed

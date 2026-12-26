@@ -37,6 +37,22 @@ impl Limiter {
         self.take_at(address, Instant::now())
     }
 
+    /// How long to wait if there were too many requests, without counting one.
+    pub fn check(&self, address: IpAddr) -> Result<(), Duration> {
+        let full_at = self.full_at.lock().unwrap_or_else(|error| error.into_inner());
+        let used = full_at
+            .get(&address)
+            .map_or(Duration::ZERO, |time| time.saturating_duration_since(Instant::now()));
+        match used.checked_sub(self.allowed()) {
+            Some(wait) if !wait.is_zero() => Err(wait),
+            _ => Ok(()),
+        }
+    }
+
+    fn allowed(&self) -> Duration {
+        self.interval * self.burst.saturating_sub(1)
+    }
+
     fn take_at(&self, address: IpAddr, now: Instant) -> Result<(), Duration> {
         let mut full_at = self.full_at.lock().unwrap_or_else(|error| error.into_inner());
         if full_at.len() >= MAX_ADDRESSES && !full_at.contains_key(&address) {
@@ -48,7 +64,7 @@ impl Limiter {
         }
         let time = full_at.get(&address).map_or(now, |time| (*time).max(now));
         let used = time - now;
-        let allowed = self.interval * self.burst.saturating_sub(1);
+        let allowed = self.allowed();
         if used > allowed {
             return Err(used - allowed);
         }

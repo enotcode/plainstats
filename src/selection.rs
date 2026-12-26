@@ -9,7 +9,7 @@ use crate::{
 };
 
 pub const PERIODS: [i64; 4] = [7, 30, 90, 365];
-const DEFAULT_PERIOD: i64 = 30;
+pub const DEFAULT_PERIOD: i64 = 30;
 
 /// As in the address of the page.
 #[derive(Deserialize, Default)]
@@ -77,15 +77,21 @@ impl Segment {
 impl Selection {
     pub fn new(parameters: Parameters) -> Self {
         let days = parameters.days.parse().ok().filter(|days| PERIODS.contains(days));
+        let segment = Segment {
+            version: chosen(parameters.version),
+            platform: chosen(parameters.platform),
+            model: chosen(parameters.model),
+        };
+        let is_test = parameters.mode == "test";
+        Self::until_now(parameters.app, is_test, days.unwrap_or(DEFAULT_PERIOD), segment)
+    }
+
+    pub fn until_now(app: String, is_test: bool, days: i64, segment: Segment) -> Self {
         Self {
-            app: parameters.app,
-            is_test: parameters.mode == "test",
-            days: days.unwrap_or(DEFAULT_PERIOD),
-            segment: Segment {
-                version: chosen(parameters.version),
-                platform: chosen(parameters.platform),
-                model: chosen(parameters.model),
-            },
+            app,
+            is_test,
+            days,
+            segment,
             now: now(),
         }
     }

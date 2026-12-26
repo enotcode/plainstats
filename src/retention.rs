@@ -8,29 +8,39 @@ use axum::{
 
 use crate::{
     App,
-    db::{Cohort, DAY, Range, RegisteredApp, Segment},
-    overview::{day_label, grouped},
+    db::{Cohort, DAY, Range, RegisteredApp, Segment, Snapshot},
+    overview::grouped,
     selection::{PERIODS, Parameters, Selection},
     web::{app_name, app_with_keys, has_events, respond},
 };
 
 /// How many days after the install someone has to use the app again.
-const DAYS_LATER: [i64; 3] = [1, 7, 30];
+pub const DAYS_LATER: [i64; 3] = [1, 7, 30];
 const LABELS: [&str; 3] = ["Next day", "After 7 days", "After 30 days"];
 const LONGEST: i64 = DAYS_LATER[2];
 
 type Cohorts = [(i64, Cohort<3>)];
 
+/// Those who installed an app in the period, or early enough before it to come back in it.
+pub fn cohorts(database: &Snapshot, selected: &Selection, range: &Range) -> rusqlite::Result<Vec<(i64, Cohort<3>)>> {
+    // Only whole weeks are listed.
+    let installs = Range {
+        from: monday(selected.first_day() - LONGEST) * DAY,
+        ..range.clone()
+    };
+    database.retention(&installs, DAYS_LATER)
+}
+
 /// Which part of some new users came back.
-struct Share {
+pub struct Share {
     /// Of those whose day to come back is over.
-    users: i64,
-    returned: i64,
+    pub users: i64,
+    pub returned: i64,
 }
 
 impl Share {
     /// `None` if there is nobody to count.
-    fn percent(&self) -> Option<String> {
+    pub fn percent(&self) -> Option<String> {
         (self.users > 0).then(|| format!("{:.1}%", self.returned as f64 / self.users as f64 * 100.0))
     }
 
@@ -40,19 +50,19 @@ impl Share {
     }
 }
 
-struct Total {
-    label: &'static str,
-    share: Share,
-    /// When these users installed the app.
-    first_day: String,
-    last_day: String,
+pub struct Total {
+    pub label: &'static str,
+    pub share: Share,
+    /// When these users installed the app, as days since 1970.
+    pub first_day: i64,
+    pub last_day: i64,
 }
 
-struct Week {
-    /// Its Monday.
-    label: String,
-    users: String,
-    shares: [Share; 3],
+pub struct Week {
+    /// Its Monday, as days since 1970.
+    pub first_day: i64,
+    pub users: i64,
+    pub shares: [Share; 3],
 }
 
 #[derive(Template)]
@@ -101,12 +111,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>) 
         .read(move |database| {
             let apps = database.apps()?;
             let range = selected.range(&apps);
-            // Those who could come back in this period installed the app before it. Only whole weeks are listed.
-            let installs = Range {
-                from: monday(first_day - LONGEST) * DAY,
-                ..range.clone()
-            };
-            let cohorts = database.retention(&installs, DAYS_LATER)?;
+            let cohorts = cohorts(database, &selected, &range)?;
             let has_events = !cohorts.is_empty() || database.has_events(&range)?;
             let other_mode_has_events = !has_events && database.has_events(&selected.other_mode(&range))?;
             Ok((apps, cohorts, has_events, other_mode_has_events))
@@ -150,20 +155,20 @@ fn share(cohorts: &Cohorts, index: usize, first_day: i64, last_day: i64, today: 
 }
 
 /// Of those whose day to come back was in the period. Otherwise, a period of 30 days could not have a share after 30 days.
-fn totals(cohorts: &Cohorts, first_day: i64, today: i64) -> [Total; 3] {
+pub fn totals(cohorts: &Cohorts, first_day: i64, today: i64) -> [Total; 3] {
     std::array::from_fn(|index| {
         let first_day = first_day - DAYS_LATER[index];
         let last_day = today - 1 - DAYS_LATER[index];
         Total {
             label: LABELS[index],
             share: share(cohorts, index, first_day, last_day, today),
-            first_day: day_label(first_day),
-            last_day: day_label(last_day),
+            first_day,
+            last_day,
         }
     })
 }
 
-fn weeks(cohorts: &Cohorts, today: i64) -> Vec<Week> {
+pub fn weeks(cohorts: &Cohorts, today: i64) -> Vec<Week> {
     cohorts
         .chunk_by(|(day, _), (next, _)| monday(*day) == monday(*next))
         .rev()
@@ -171,8 +176,8 @@ fn weeks(cohorts: &Cohorts, today: i64) -> Vec<Week> {
             let first_day = monday(week[0].0);
             let users = week.iter().map(|(_, cohort)| cohort.users).sum();
             Week {
-                label: day_label(first_day),
-                users: grouped(users),
+                first_day,
+                users,
                 shares: std::array::from_fn(|index| share(week, index, first_day, first_day + 6, today)),
             }
         })
@@ -207,13 +212,13 @@ mod tests {
         }
         for week in weeks(&cohorts, today) {
             for share in week.shares {
-                assert_eq!(share.returned, share.users, "{}", week.label);
+                assert_eq!(share.returned, share.users, "{}", week.first_day);
             }
         }
         // A Wednesday: only those from Monday had a whole next day.
         assert_eq!(monday(today), today - 2);
         let newest = &weeks(&cohorts, today)[0];
-        assert_eq!(newest.users, "30");
+        assert_eq!(newest.users, 30);
         assert_eq!(newest.shares.each_ref().map(|share| share.users), [10, 0, 0]);
         assert_eq!(newest.shares[1].percent(), None);
     }

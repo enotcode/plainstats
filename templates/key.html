@@ -1,0 +1,7 @@
+{# A value to copy into another program, in a list. assets/apps.js shows the button. #}
+{% macro row(label, value) %}
+        <div class="grid gap-x-6 gap-y-1 border-t border-line py-4 sm:grid-cols-[8rem_minmax(0,1fr)_auto] sm:items-center">
+          <dt class="text-sm text-muted">{{ label }}</dt>
+          <dd class="flex items-center justify-between gap-4 sm:contents"><code class="font-mono text-sm wrap-anywhere">{{ value }}</code><button type="button" class="copy" data-copy="{{ value }}" aria-label="Copy: {{ label }}" hidden>Copy</button></dd>
+        </div>
+{% endmacro %}

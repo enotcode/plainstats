@@ -25,6 +25,9 @@ const NEW_INSTALL: &str = "TelemetryDeck.Acquisition.newInstallDetected";
 /// In milliseconds.
 pub const DAY: i64 = 24 * 60 * 60 * 1000;
 
+/// The setting with the hash of the token for agents.
+pub const MCP_TOKEN: &str = "mcp_token";
+
 const MAX_KEPT_WAL_BYTES: i64 = 64 * 1024 * 1024;
 
 /// How long to wait for another process that is writing before a restore gives up.
@@ -193,7 +196,7 @@ pub struct Counts {
 }
 
 /// By day in UTC, as days since 1970.
-type Daily<T> = Vec<(i64, T)>;
+pub type Daily<T> = Vec<(i64, T)>;
 
 /// Those who used an app for the first time on the same day.
 #[derive(Clone, Copy)]
@@ -338,6 +341,11 @@ impl Database {
         Ok(())
     }
 
+    pub fn delete_setting(&mut self, key: &str) -> rusqlite::Result<()> {
+        self.connection.execute("DELETE FROM settings WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
     pub fn has_session(&self, hash: &[u8], now: i64) -> rusqlite::Result<bool> {
         self.connection
             .prepare_cached("SELECT EXISTS (SELECT 1 FROM sessions WHERE hash = ?1 AND expires_at > ?2)")?
@@ -439,8 +447,8 @@ impl Database {
         Ok(true)
     }
 
-    /// Adds to a copy of this database what has changed since it was made, and gives the logins of now to a prepared
-    /// backup. Otherwise, those that were ended since the backup would be valid again.
+    /// Adds to a copy of this database what has changed since it was made, and gives the logins and the token for agents
+    /// of now to a prepared backup. Otherwise, those that were ended since the backup would be valid again.
     pub fn catch_up(&mut self, saved: &str, prepared: &str) -> rusqlite::Result<()> {
         self.connection.execute("ATTACH ?1 AS saved", [saved])?;
         let result = self
@@ -468,6 +476,11 @@ impl Database {
                      INSERT INTO saved.sessions SELECT * FROM main.sessions;
                      DELETE FROM prepared.sessions;
                      INSERT INTO prepared.sessions (hash, expires_at) SELECT hash, expires_at FROM main.sessions;",
+                )?;
+                transaction.execute("DELETE FROM prepared.settings WHERE key = ?1", [MCP_TOKEN])?;
+                transaction.execute(
+                    "INSERT INTO prepared.settings (key, value) SELECT key, value FROM main.settings WHERE key = ?1",
+                    [MCP_TOKEN],
                 )?;
                 transaction.commit()
             });

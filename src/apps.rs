@@ -6,7 +6,7 @@ use askama::Template;
 use axum::{
     Form,
     extract::{Path, Query, State},
-    http::{HeaderMap, StatusCode, header},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Redirect, Response},
 };
 use serde::Deserialize;
@@ -17,7 +17,7 @@ use crate::{
     app_form::{Messages, checked},
     db::{AppDetails, Database, RegisteredApp},
     overview::grouped,
-    web::{self, format_age, format_time, is_https, now, respond},
+    web::{self, base_url, format_age, format_time, now, respond},
 };
 
 /// The apps with the same namespace.
@@ -272,13 +272,6 @@ fn new_id() -> String {
     bytes[8] = bytes[8] & 0x3f | 0x80;
     let hex = hex::encode_upper(bytes);
     [&hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]].join("-")
-}
-
-/// The address the dashboard was opened with, because SDKs most likely reach the server there too.
-fn base_url(headers: &HeaderMap) -> String {
-    let scheme = if is_https(headers) { "https" } else { "http" };
-    let host = headers.get(header::HOST).and_then(|value| value.to_str().ok());
-    format!("{scheme}://{}", host.unwrap_or("localhost"))
 }
 
 fn with_error_status(is_error: bool, mut response: Response) -> Response {

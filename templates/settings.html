@@ -16,6 +16,9 @@
         {% if crate::notifications::visible() %}<a class="settings-link" href="/notifications"{% block notifications_current %}{% endblock %}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 16.5V10a6 6 0 0 1 12 0v6.5l1.5 1.5h-15zM10 21h4"/></svg>
           Notifications</a>{% endif %}
+        <a class="settings-link" href="/settings/mcp"{% block mcp_current %}{% endblock %}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 3v5M15 3v5M6 8h12v3.5a6 6 0 0 1-12 0zM12 17.5V21"/></svg>
+          MCP</a>
         <a class="settings-link" href="/appearance"{% block appearance_current %}{% endblock %}>
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5s6 6.2 6 10.5a6 6 0 0 1-12 0c0-4.3 6-10.5 6-10.5zM12 17a3 3 0 0 0 3-3"/></svg>
           Appearance</a>

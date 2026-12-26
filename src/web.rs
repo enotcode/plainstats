@@ -52,6 +52,13 @@ pub fn is_https(headers: &HeaderMap) -> bool {
         .is_some_and(|scheme| scheme.as_bytes() == b"https")
 }
 
+/// The address the dashboard was opened with. SDKs and agents most likely reach the server there too.
+pub fn base_url(headers: &HeaderMap) -> String {
+    let scheme = if is_https(headers) { "https" } else { "http" };
+    let host = headers.get(header::HOST).and_then(|value| value.to_str().ok());
+    format!("{scheme}://{}", host.unwrap_or("localhost"))
+}
+
 /// The value of the cookie with this name.
 pub fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
     headers
@@ -74,7 +81,7 @@ pub fn now() -> i64 {
     (OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as i64
 }
 
-fn is_same_origin(headers: &HeaderMap) -> bool {
+pub fn is_same_origin(headers: &HeaderMap) -> bool {
     let get = |name: &str| headers.get(name).and_then(|value| value.to_str().ok());
     match get("sec-fetch-site") {
         Some(site) => site == "same-origin",

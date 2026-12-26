@@ -41,7 +41,7 @@
         <dd class="text-4xl font-bold tracking-tighter text-muted">–</dd>
         <dd class="mt-1 text-sm text-muted">No new users</dd>
         {% endif %}
-        <dd class="text-sm text-muted">Installed <span class="whitespace-nowrap">{{ total.first_day }}</span> – <span class="whitespace-nowrap">{{ total.last_day }}</span></dd>
+        <dd class="text-sm text-muted">Installed <span class="whitespace-nowrap">{{ crate::overview::day_label(*total.first_day) }}</span> – <span class="whitespace-nowrap">{{ crate::overview::day_label(*total.last_day) }}</span></dd>
       </div>
       {% endfor %}
     </dl>
@@ -58,8 +58,8 @@
         <tbody>
           {% for week in weeks %}
           <tr class="border-t border-line" data-week>
-            <th class="cell max-sm:px-1 text-left align-top font-normal whitespace-nowrap">{{ week.label }}</th>
-            <td class="cell max-sm:px-1 align-top">{{ week.users }}</td>
+            <th class="cell max-sm:px-1 text-left align-top font-normal whitespace-nowrap">{{ crate::overview::day_label(*week.first_day) }}</th>
+            <td class="cell max-sm:px-1 align-top">{{ crate::overview::grouped(*week.users) }}</td>
             {% for share in week.shares %}<td class="cell max-sm:px-1 align-top">{% if let Some(percent) = share.percent() %}<span class="block font-semibold">{{ percent }}</span><span class="block text-xs text-muted">{{ share.counts() }}</span>{% else %}<span class="text-muted">–</span>{% endif %}</td>{% endfor %}
           </tr>
           {% endfor %}
