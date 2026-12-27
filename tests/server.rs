@@ -1678,6 +1678,7 @@ fn backup_files(database: &str) -> Vec<String> {
     let files = std::fs::read_dir(directory).unwrap();
     files
         .map(|file| file.unwrap().file_name().into_string().unwrap())
+        .filter(|name| name != ".restore.lock")
         .collect()
 }
 

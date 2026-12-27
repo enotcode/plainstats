@@ -319,6 +319,8 @@ pub fn receive(database: &str, input: &mut impl Read) -> Result<Temporary, Strin
 
 /// What a restore needs, made without blocking anyone.
 struct Restore {
+    /// Held from before the current copy is made until replacement completes.
+    _lock: fs::File,
     /// The path of the database.
     database: String,
     /// The backup, ready to replace the database.
@@ -333,6 +335,16 @@ impl Restore {
     fn prepare(database: &str, source: &str) -> Result<Self, String> {
         db::check(source)?;
         let directory = directory(database);
+        fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        // Keep the lock file in place so every process locks the same inode.
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(directory.join(".restore.lock"))
+            .map_err(|error| error.to_string())?;
+        lock.try_lock()
+            .map_err(|error| format!("another restore may be running: {error}"))?;
         let prepared = Temporary::new(database)?;
         // The prepared copy, the same again while it replaces the database, and the backup of the database.
         let needed = size(source) * 2 + size(database);
@@ -347,6 +359,7 @@ impl Restore {
         db::back_up(database, current.path())
             .map_err(|error| format!("the current database could not be saved first: {error}"))?;
         Ok(Self {
+            _lock: lock,
             database: database.to_owned(),
             prepared,
             current,
@@ -937,6 +950,22 @@ mod tests {
     }
 
     #[test]
+    fn overlapping_restores_are_rejected_until_the_first_finishes() {
+        let (place, path) = new_place("restore-lock");
+        let source = place.join("source.db").to_str().unwrap().to_owned();
+        let mut database = Database::open(&path).unwrap();
+        db::back_up(&path, &source).unwrap();
+        let first = Restore::prepare(&path, &source).unwrap();
+        assert!(Restore::prepare(&path, &source).is_err());
+        first.finish(&mut database).unwrap();
+        let next = Restore::prepare(&path, &source).unwrap();
+        drop(next);
+        assert!(Restore::prepare(&path, &source).is_ok());
+        drop(database);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
     fn restoring_keeps_what_was_stored_in_the_meantime() {
         let (place, path) = new_place("meantime");
         let source = place.join("source.db").to_str().unwrap().to_owned();
@@ -975,7 +1004,7 @@ mod tests {
         assert_eq!(db::contents(&path).unwrap().events, 0);
         assert!(database.has_session(b"new", 0).unwrap());
         assert!(!database.has_session(b"ended", 0).unwrap());
-        assert_eq!(fs::read_dir(place.join("backups")).unwrap().count(), 1);
+        assert_eq!(list(&place.join("backups")).unwrap().len(), 1);
         drop(database);
         fs::remove_dir_all(place).unwrap();
     }
