@@ -15,6 +15,8 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Fixed
 
+- Backups made in the same second no longer replace one another.
+
 - Concurrent restores are rejected while another restore is in progress, preventing events from being lost.
 
 - **Retention** can be filtered by version, platform and device even if some installs were sent without them. Before, the page only showed an error.

@@ -278,10 +278,13 @@ fn free_space(directory: &FilePath) -> Result<u64, String> {
 /// it gets the next.
 fn keep_file(directory: &FilePath, file: &Temporary, time: i64, kind: Kind) -> Result<Backup, String> {
     let mut backup = Backup { time, kind };
-    while directory.join(backup.name()).exists() {
-        backup.time += 1000;
+    loop {
+        match fs::hard_link(file.path(), directory.join(backup.name())) {
+            Ok(()) => break,
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => backup.time += 1000,
+            Err(error) => return Err(error.to_string()),
+        }
     }
-    fs::rename(file.path(), directory.join(backup.name())).map_err(|error| error.to_string())?;
     Ok(backup)
 }
 
@@ -439,10 +442,10 @@ fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
             format_size(needed)
         ));
     }
-    let target = directory.join(backup.name());
-    let target = target.to_str().ok_or("the path of the database is not valid text")?;
-    db::back_up(database, target).map_err(|error| error.to_string())?;
-    remove_old(&directory, keep, backup.time).map_err(failed)
+    let target = Temporary::new(database)?;
+    db::back_up(database, target.path()).map_err(|error| error.to_string())?;
+    let saved = keep_file(&directory, &target, backup.time, backup.kind)?;
+    remove_old(&directory, keep, saved.time).map_err(failed)
 }
 
 /// When the next one is made, or `None` if there is no schedule.
@@ -1124,6 +1127,60 @@ mod tests {
         assert!(progress(&app).failure.is_none());
         assert_eq!(left(&place).len(), 1);
         drop(app);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn backups_in_the_same_second_keep_both_contents() {
+        let (place, database) = new_place("same-second");
+        let mut db = Database::open(&database).unwrap();
+        let first = backup(DAY, true);
+        db.add_app("first", &db::AppDetails::default()).unwrap();
+        create(&database, &first, 10).unwrap();
+        db.add_app("second", &db::AppDetails::default()).unwrap();
+        create(&database, &first, 10).unwrap();
+        let copies = left(&place);
+        assert_eq!(copies.len(), 2);
+        let counts: Vec<_> = copies
+            .iter()
+            .map(|copy| {
+                db::contents(place.join("backups").join(copy.name()).to_str().unwrap())
+                    .unwrap()
+                    .apps
+            })
+            .collect();
+        assert_eq!(counts, [2, 1]);
+        drop(db);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn concurrent_finished_backups_never_replace_one_another() {
+        let (place, database) = new_place("concurrent-keep");
+        let files: Vec<_> = (0..8)
+            .map(|i| {
+                let file = Temporary::new(&database).unwrap();
+                fs::write(file.path(), i.to_string()).unwrap();
+                file
+            })
+            .collect();
+        let directory = place.join("backups");
+        std::thread::scope(|scope| {
+            for file in &files {
+                let directory = &directory;
+                scope.spawn(move || {
+                    keep_file(directory, file, DAY, Kind::Manual).unwrap();
+                });
+            }
+        });
+        let mut contents: Vec<_> = list(&directory)
+            .unwrap()
+            .iter()
+            .map(|(backup, _)| fs::read_to_string(directory.join(backup.name())).unwrap())
+            .collect();
+        contents.sort();
+        assert_eq!(contents, (0..8).map(|i| i.to_string()).collect::<Vec<_>>());
+        drop(files);
         fs::remove_dir_all(place).unwrap();
     }
 
