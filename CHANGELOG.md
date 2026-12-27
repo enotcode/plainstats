@@ -4,6 +4,8 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+## [0.4.0]
+
 ### Added
 
 - **Settings → MCP:** agents such as Claude Code can read the statistics and answer questions about them. Create a token there and connect the agent to `/mcp`. The access is read-only, off until there is a token, and can be revoked at any time.
@@ -16,11 +18,8 @@ What is new for those who use Plainstats, the newest version first. The format f
 ### Fixed
 
 - **Live** refreshes after a backup is restored, so it shows events from the restored database.
-
 - Backups made in the same second no longer replace one another.
-
 - Concurrent restores are rejected while another restore is in progress, preventing events from being lost.
-
 - **Retention** can be filtered by version, platform and device even if some installs were sent without them. Before, the page only showed an error.
 - **Retention** does not count users as new if they install an app again after a longer time. Before, the numbers of the same week could change with the selected period.
 - Restoring a backup from the command line while the server runs does not lose events that arrive at the same moment.
@@ -155,6 +154,9 @@ The first version.
 - A login, and light and dark themes.
 - A Docker image and a Compose setup.
 
+[Unreleased]: https://github.com/enotcode/plainstats/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/enotcode/plainstats/compare/v0.3.1...v0.4.0
+[0.3.1]: https://github.com/enotcode/plainstats/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/enotcode/plainstats/compare/v0.2.2...v0.3.0
 [0.2.2]: https://github.com/enotcode/plainstats/compare/v0.2.1...v0.2.2
 [0.2.1]: https://github.com/enotcode/plainstats/compare/v0.2.0...v0.2.1
