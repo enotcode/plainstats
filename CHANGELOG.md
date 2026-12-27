@@ -4,19 +4,19 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+## [0.4.1]
+
 ### Fixed
 
 - If a backup fails after several were made in the same second, cleanup keeps the newest existing copy.
-
 - Restores through different symbolic links to the same database cannot run at the same time and lose events.
-
 - Startup cleanup no longer removes temporary files used by active backup operations.
 - After a command-line restore, the server resumes deleting events of apps whose deletion was unfinished in the restored backup.
-
 - Restoring a backup from the command line waits for an active Telegram operation, so it cannot overwrite the restored notification settings.
 
 ### Changed
 
+- Settings sections are ordered alphabetically.
 - The accent color is shared across browsers and used in Telegram summaries. The light or dark theme remains local to each browser.
 
 ## [0.4.0]
@@ -169,7 +169,8 @@ The first version.
 - A login, and light and dark themes.
 - A Docker image and a Compose setup.
 
-[Unreleased]: https://github.com/enotcode/plainstats/compare/v0.4.0...HEAD
+[Unreleased]: https://github.com/enotcode/plainstats/compare/v0.4.1...HEAD
+[0.4.1]: https://github.com/enotcode/plainstats/compare/v0.4.0...v0.4.1
 [0.4.0]: https://github.com/enotcode/plainstats/compare/v0.3.1...v0.4.0
 [0.3.1]: https://github.com/enotcode/plainstats/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/enotcode/plainstats/compare/v0.2.2...v0.3.0
