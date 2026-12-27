@@ -80,12 +80,15 @@ async fn serve() -> Result<(), Box<dyn std::error::Error>> {
     let update_check = config.update_check;
     let app = App::new(config)?;
     let listener = tokio::net::TcpListener::bind(address).await?;
-    backups::clean_up(&app).await;
+    tokio::spawn({
+        let app = app.clone();
+        async move { backups::clean_up(&app).await }
+    });
     println!("Dashboard: http://{}/", listener.local_addr()?);
 
     tokio::spawn(backups::keep_schedule(app.clone()));
-    // If the server was stopped before all of them were deleted.
-    tokio::spawn(apps::delete_events(app.clone()));
+    // Also handles unfinished deletions brought back by a CLI restore.
+    tokio::spawn(apps::keep_deleting_events(app.clone()));
     if notifications {
         tokio::spawn(plainstats::notifications::keep_schedule(app.clone()));
     }

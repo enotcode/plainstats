@@ -257,10 +257,22 @@ pub async fn delete_events(app: App) {
             Ok(true) => sleep(started.elapsed()).await,
             Ok(false) => return,
             Err(error) => {
-                eprintln!("Deleting the events of a deleted app failed, the next start tries again: {error}");
+                eprintln!("Deleting the events of a deleted app failed: {error}");
                 return;
             }
         }
+    }
+}
+
+/// Restores from another process can bring back unfinished deletions at any time.
+pub async fn keep_deleting_events(app: App) {
+    delete_events_periodically(app, Duration::from_secs(15)).await;
+}
+
+async fn delete_events_periodically(app: App, interval: Duration) {
+    loop {
+        delete_events(app.clone()).await;
+        sleep(interval).await;
     }
 }
 
@@ -292,4 +304,56 @@ fn failed(error: &str) -> Response {
         "Something went wrong, see the server log",
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod restore_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn cleanup_resumes_after_a_restore_in_another_connection() {
+        let place = std::env::temp_dir().join(format!("plainstats-restore-deleted-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir_all(&place).unwrap();
+        let path = place.join("database.db").to_str().unwrap().to_owned();
+        let backup = place.join("before.db").to_str().unwrap().to_owned();
+        let mut db = Database::open(&path).unwrap();
+        db.add_app("ABC", &AppDetails::default()).unwrap();
+        let json = serde_json::json!([{"appID":"ABC", "clientUser":"u", "sessionID":"s", "type":"A", "receivedAt":"2026-12-23T04:05:06.789Z", "isTestMode":"false"}]);
+        db.insert(&crate::event::parse_batch(json.to_string().as_bytes()).unwrap())
+            .unwrap();
+        db.delete_app("ABC", "").unwrap();
+        crate::db::back_up(&path, &backup).unwrap();
+        let app = App::new(crate::Config {
+            address: String::new(),
+            database: path.clone(),
+            user: String::new(),
+            password: String::new(),
+            rate_limit: 0,
+            notifications: false,
+            update_check: false,
+        })
+        .unwrap();
+        let worker = tokio::spawn(delete_events_periodically(app.clone(), Duration::from_millis(20)));
+        async fn wait_for_count(path: &str, expected: i64) {
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    let count = crate::db::read(path, |db| db.count_events("ABC")).unwrap();
+                    if count == expected {
+                        break;
+                    }
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+        wait_for_count(&path, 0).await;
+        crate::backups::restore_file(&path, &backup).unwrap();
+        // The restored copy contains the events and the outstanding deletion.
+        wait_for_count(&path, 0).await;
+        worker.abort();
+        drop(app);
+        drop(db);
+        std::fs::remove_dir_all(place).unwrap();
+    }
 }

@@ -148,17 +148,24 @@ impl Backup {
 /// A file next to the backups that is deleted when it is no longer needed.
 pub struct Temporary {
     path: String,
+    /// Keeps startup cleanup from removing a file used by another process.
+    _lock: fs::File,
 }
 
 impl Temporary {
     fn new(database: &str) -> Result<Self, String> {
         let directory = directory(database);
         fs::create_dir_all(&directory).map_err(|error| format!("{}: {error}", directory.display()))?;
+        let lock = temporary_lock(&directory).map_err(|error| error.to_string())?;
+        lock.lock_shared().map_err(|error| error.to_string())?;
         let mut bytes = [0; 8];
         getrandom::fill(&mut bytes).map_err(|error| error.to_string())?;
         let path = directory.join(hex::encode(bytes) + TEMPORARY);
         let path = path.to_str().ok_or("the path of the database is not valid text")?;
-        Ok(Self { path: path.into() })
+        Ok(Self {
+            path: path.into(),
+            _lock: lock,
+        })
     }
 
     pub fn path(&self) -> &str {
@@ -177,6 +184,16 @@ impl Drop for Temporary {
 
 fn directory(database: &str) -> PathBuf {
     FilePath::new(database).with_file_name("backups")
+}
+
+/// The lock file stays in place so every process locks the same file.
+fn temporary_lock(directory: &FilePath) -> io::Result<fs::File> {
+    fs::create_dir_all(directory)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(".temporary.lock"))
 }
 
 /// The newest first, with their sizes in bytes.
@@ -611,10 +628,12 @@ async fn run_restore(app: App, backup: Backup) {
     finish(&app, result);
 }
 
-/// Removes interrupted copies before the server accepts backup requests.
+/// Removes interrupted copies after active operations release their temporary files.
 pub async fn clean_up(app: &App) {
     let place = directory(&app.config.database);
     if let Err(error) = blocking_result(move || {
+        let lock = temporary_lock(&place).map_err(|error| error.to_string())?;
+        lock.lock().map_err(|error| error.to_string())?;
         remove_unfinished(&place)
             .and_then(|()| remove_temporary(&place))
             .map_err(|error| error.to_string())
@@ -1127,6 +1146,26 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn startup_cleanup_waits_for_active_temporary_files() {
+        let (place, database) = new_place("cleanup-active");
+        let app = new_app(database.clone());
+        let temporary = Temporary::new(&database).unwrap();
+        fs::write(temporary.path(), "in progress").unwrap();
+        let path = temporary.path().to_owned();
+        let other = app.clone();
+        let cleanup = tokio::spawn(async move { clean_up(&other).await });
+        tokio::time::sleep(Duration::from_millis(150)).await;
+        assert!(fs::exists(&path).unwrap(), "active temporary file was deleted");
+        drop(temporary);
+        tokio::time::timeout(Duration::from_secs(5), cleanup)
+            .await
+            .unwrap()
+            .unwrap();
+        drop(app);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[tokio::test]
     async fn startup_cleanup_finishes_before_a_manual_backup() {
         let (place, database) = new_place("startup-cleanup");
         let old = backup(DAY, true).name();
@@ -1243,7 +1282,10 @@ mod tests {
             create(&database, &backup(day * DAY, false), 2).unwrap();
         }
         let left = left(&place);
-        let files = fs::read_dir(place.join("backups")).unwrap().count();
+        let files = fs::read_dir(place.join("backups"))
+            .unwrap()
+            .filter(|file| file.as_ref().unwrap().file_name() != ".temporary.lock")
+            .count();
         fs::remove_dir_all(&place).unwrap();
         assert_eq!(
             left,

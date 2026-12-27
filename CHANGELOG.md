@@ -6,6 +6,9 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Fixed
 
+- Startup cleanup no longer removes temporary files used by active backup operations.
+- After a command-line restore, the server resumes deleting events of apps whose deletion was unfinished in the restored backup.
+
 - Restoring a backup from the command line waits for an active Telegram operation, so it cannot overwrite the restored notification settings.
 
 ### Changed
