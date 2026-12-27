@@ -15,6 +15,8 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Fixed
 
+- **Live** refreshes after a backup is restored, so it shows events from the restored database.
+
 - Backups made in the same second no longer replace one another.
 
 - Concurrent restores are rejected while another restore is in progress, preventing events from being lost.

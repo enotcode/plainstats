@@ -526,6 +526,10 @@ pub fn catch_up(database: &str, saved: &str, prepared: &str) -> rusqlite::Result
          DELETE FROM prepared.sessions;
          INSERT INTO prepared.sessions (hash, expires_at) SELECT hash, expires_at FROM live.sessions;",
     )?;
+    transaction.execute(
+        "INSERT OR REPLACE INTO prepared.settings (key, value) VALUES ('live_generation', lower(hex(randomblob(16))))",
+        [],
+    )?;
     transaction.execute("DELETE FROM prepared.settings WHERE key = ?1", [MCP_TOKEN])?;
     transaction.execute(
         "INSERT INTO prepared.settings (key, value) SELECT key, value FROM live.settings WHERE key = ?1",

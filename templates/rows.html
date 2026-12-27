@@ -1,4 +1,4 @@
-<tr hidden hx-get="/rows?after={{ after }}&amp;app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}{{ name_filter }}" hx-trigger="every 2s" hx-swap="outerHTML"></tr>
+<tr hidden hx-get="/rows?after={{ after }}&amp;generation={{ generation|urlencode }}&amp;app={{ app|urlencode }}&amp;mode={{ mode|urlencode }}{{ name_filter }}" hx-trigger="every 2s" hx-swap="outerHTML"></tr>
 {% for row in rows %}
 <tr class="event{% if is_new %} event-new{% endif %} border-t border-line align-top max-sm:flex max-sm:flex-wrap max-sm:justify-between max-sm:py-2">
   <td class="cell whitespace-nowrap tabular-nums text-muted max-sm:p-0">{{ row.time }}</td>

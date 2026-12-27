@@ -1217,6 +1217,46 @@ async fn live_shows_what_arrived_last() {
 }
 
 #[tokio::test]
+async fn live_refreshes_after_restore_even_when_ids_catch_up() {
+    let path = new_database();
+    let mut database = Database::open(&path).unwrap();
+    database
+        .add_app(
+            "ABC",
+            &AppDetails {
+                namespace: "com.example".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    let copy = format!("{path}.copy");
+    db::back_up(&path, &copy).unwrap();
+    let server = router(App::new(config(&path, "secret")).unwrap());
+    ingest(&server, "/v3/com.example/", &json!([event("before")])).await;
+    let session = cookie(&server).await;
+    let page = open_as(&server, &session, "/live").await;
+    assert_eq!(after(&page), 1);
+    assert!(page.contains("generation=&amp;"));
+    backups::restore_file(&path, &copy).unwrap();
+    ingest(&server, "/v3/com.example/", &json!([event("after"), event("later")])).await;
+    let response = server
+        .clone()
+        .oneshot(
+            Request::get("/rows?after=1&generation=")
+                .header(header::COOKIE, &session)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.headers().get("HX-Refresh").unwrap(), "true");
+    let refreshed = open_as(&server, &session, "/live").await;
+    assert_eq!(count(&refreshed), 2);
+    assert!(refreshed.contains(">after <"));
+    assert!(refreshed.contains(">later <"));
+}
+
+#[tokio::test]
 async fn live_says_when_events_are_skipped() {
     let server = server();
     let batch =

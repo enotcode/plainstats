@@ -99,6 +99,7 @@ pub struct Parameters {
     app: String,
     mode: String,
     after: i64,
+    generation: Option<String>,
     /// Empty for events without a name.
     name: Option<String>,
 }
@@ -228,6 +229,7 @@ struct LivePage {
     /// More arrived than there are rows.
     has_skipped: bool,
     name_filter: String,
+    generation: String,
     rows: Vec<RowView>,
 }
 
@@ -253,6 +255,7 @@ struct RowsPart {
     /// More arrived than there are rows.
     has_skipped: bool,
     name_filter: String,
+    generation: String,
     rows: Vec<RowView>,
 }
 
@@ -264,11 +267,13 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
             Ok((
                 database.apps()?,
                 database.newest_id()?,
+                database.setting("live_generation")?.unwrap_or_default(),
                 database.latest(&filter, 0, ROW_LIMIT, RowView::from)?,
             ))
         })
         .await;
-    respond(result.map(|(apps, newest, rows)| LivePage {
+    respond(result.map(|(apps, newest, generation, rows)| LivePage {
+        generation,
         name_filter: parameters.name_filter(),
         only_name: match parameters.name() {
             Some(name) if !name.is_empty() => name.to_owned(),
@@ -294,18 +299,30 @@ pub async fn live(State(app): State<App>, Query(parameters): Query<Parameters>) 
 pub async fn rows(State(app): State<App>, Query(parameters): Query<Parameters>) -> Response {
     let filter = parameters.filter();
     let after = parameters.after;
+    let generation = parameters.generation.clone();
     let result = app
         .read(move |database| {
             let newest = database.newest_id()?;
+            let current_generation = database.setting("live_generation")?.unwrap_or_default();
+            if generation
+                .as_ref()
+                .is_some_and(|generation| *generation != current_generation)
+            {
+                return Ok((newest, current_generation, Vec::new(), false, true));
+            }
             // A restored backup can have an older cursor than the open page.
             // One more, to know whether there are others.
             let mut rows = database.latest(&filter, after.min(newest), ROW_LIMIT + 1, RowView::from)?;
             let has_skipped = rows.len() > ROW_LIMIT as usize;
             rows.truncate(ROW_LIMIT as usize);
-            Ok((newest, rows, has_skipped))
+            Ok((newest, current_generation, rows, has_skipped, false))
         })
         .await;
-    respond(result.map(|(newest, rows, has_skipped)| RowsPart {
+    if matches!(&result, Ok((_, _, _, _, true))) {
+        return ([("HX-Refresh", "true")], "").into_response();
+    }
+    respond(result.map(|(newest, generation, rows, has_skipped, _)| RowsPart {
+        generation,
         name_filter: parameters.name_filter(),
         app: parameters.app,
         mode: parameters.mode,
