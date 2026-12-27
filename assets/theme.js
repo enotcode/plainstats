@@ -8,7 +8,7 @@
   function apply() {
     const { dataset } = document.documentElement;
     const theme = localStorage.getItem("theme") ?? systemTheme();
-    const accent = localStorage.getItem("accent") ?? DEFAULT_ACCENT;
+    const accent = window.plainstatsAccent ?? DEFAULT_ACCENT;
     if (dataset.theme === theme && dataset.accent === accent) return;
     dataset.theme = theme;
     dataset.accent = accent;
@@ -45,10 +45,27 @@
     check();
     accents.hidden = false;
     document.addEventListener("themechange", check);
+    let pending = Promise.resolve();
     accents.addEventListener("change", event => {
-      if (event.target.value === DEFAULT_ACCENT) localStorage.removeItem("accent");
-      else localStorage.setItem("accent", event.target.value);
-      apply();
+      const accent = event.target.value;
+      const status = document.querySelector("[data-accent-status]");
+      status.textContent = "Saving…";
+      pending = pending.then(async () => {
+        try {
+          const response = await fetch("/appearance", {
+            method: "POST",
+            headers: { "Content-Type": "application/x-www-form-urlencoded" },
+            body: new URLSearchParams({ accent }),
+          });
+          if (!response.ok) throw new Error("save failed");
+          window.plainstatsAccent = accent;
+          apply();
+          status.textContent = "Saved.";
+        } catch (_) {
+          check();
+          status.textContent = "Could not save the color. Please try again.";
+        }
+      });
     });
   });
 })();

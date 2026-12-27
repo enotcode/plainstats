@@ -1279,6 +1279,19 @@ async fn live_says_when_events_are_skipped() {
 }
 
 #[tokio::test]
+async fn appearance_color_is_shared_between_logins() {
+    let server = server();
+    let first = cookie(&server).await;
+    let second = cookie(&server).await;
+    let (status, _) = post_as(&server, &first, "/appearance", "accent=blue").await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert!(open_as(&server, &second, "/appearance/color").await.contains("'blue'"));
+    let (status, _) = post_as(&server, &second, "/appearance", "accent=invalid").await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(open_as(&server, &first, "/appearance/color").await.contains("'blue'"));
+}
+
+#[tokio::test]
 async fn unknown_pages_lead_back() {
     let server = server();
     let cookie = cookie(&server).await;

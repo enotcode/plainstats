@@ -3,9 +3,9 @@
 {% block appearance_current %} aria-current="page"{% endblock %}
 {% block section %}
     <h2 class="flex min-h-10.5 items-center text-xl font-semibold tracking-tight">Appearance</h2>
-    <p class="mt-2 max-w-prose text-muted">Choose the color of charts, links and selected items. It is saved in this browser, like the light or dark theme.</p>
+    <p class="mt-2 max-w-prose text-muted">Choose the color of charts, links, selected items and Telegram summaries. The color is shared across browsers. The light or dark theme stays in this browser.</p>
     <noscript><p class="mt-6">Turn on JavaScript to choose a color.</p></noscript>
-    {# Shown by assets/theme.js, which also saves the choice. Each color is in styles/app.css. #}
+    {# Shown by assets/theme.js. Each color is in styles/app.css. #}
     <div data-accents hidden>
       <fieldset class="mt-9">
         <legend class="text-lg font-semibold tracking-tight">Accent color</legend>
@@ -19,6 +19,7 @@
           {% endfor %}
         </div>
       </fieldset>
+      <p class="mt-4 text-sm text-muted" data-accent-status role="status"></p>
       <h3 class="mt-10 text-lg font-semibold tracking-tight">Preview</h3>
       <div class="mt-4 max-w-2xl rounded-lg border border-line bg-raised p-5" aria-hidden="true">
         <div class="flex gap-5 text-sm">

@@ -19,7 +19,7 @@ pub fn visible() -> bool {
     VISIBLE.try_with(|v| *v).unwrap_or(false)
 }
 
-#[derive(Clone, Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Schedule {
     since: Option<i64>,
     at: String,
@@ -32,9 +32,13 @@ struct Schedule {
     delivery: Option<Delivery>,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Delivery {
     photo: String,
+    #[serde(default)]
+    report: Option<report::Report>,
+    #[serde(default)]
+    accent: String,
     captions: Vec<String>,
 }
 
@@ -72,7 +76,7 @@ impl Schedule {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Serialize, Deserialize)]
 struct Settings {
     token: String,
     chat: String,
@@ -386,12 +390,16 @@ async fn tick(
         let Some(end) = s.schedules[i].due(minute, s.offset, weekly.then_some(s.weekday)) else {
             continue;
         };
+        let accent = app.read(|db| db.setting("summary_accent")).await?.unwrap_or_default();
         if s.schedules[i].pending != Some(end) || s.schedules[i].delivery.is_none() {
             let report = app.read_slowly(move |db| report::build(db, end, weekly)).await?;
+            let chosen = accent.clone();
             let delivery = blocking_result(move || {
                 Ok(Delivery {
-                    photo: hex::encode(chart::render(&report)?),
-                    captions: report.captions,
+                    photo: hex::encode(chart::render(&report, &chosen)?),
+                    captions: report.captions.clone(),
+                    report: Some(report),
+                    accent: chosen,
                 })
             })
             .await?;
@@ -399,6 +407,13 @@ async fn tick(
             s.schedules[i].pending = Some(end);
             s.schedules[i].delivery = Some(delivery);
             save(app, &s).await?;
+        }
+        let delivery = s.schedules[i].delivery.as_mut().unwrap();
+        if delivery.accent != accent
+            && let Some(report) = &delivery.report
+        {
+            delivery.photo = hex::encode(chart::render(report, &accent)?);
+            delivery.accent = accent;
         }
         let delivery = s.schedules[i].delivery.as_ref().unwrap();
         let photo = hex::decode(&delivery.photo).map_err(|_| "Invalid saved notification image")?;
@@ -514,6 +529,48 @@ mod tests {
         drop(app);
         std::fs::remove_file(path).unwrap();
     }
+    #[tokio::test]
+    async fn changing_color_recolors_a_pending_report_without_changing_its_contents() {
+        let path = std::env::temp_dir().join(format!("delivery-color-{}.db", getrandom::u64().unwrap()));
+        let app = App::new(crate::Config {
+            address: String::new(),
+            database: path.to_string_lossy().into(),
+            user: String::new(),
+            password: String::new(),
+            rate_limit: 0,
+            update_check: false,
+            notifications: true,
+        })
+        .unwrap();
+        let mut settings = Settings {
+            token: "123:bot".into(),
+            chat: "123".into(),
+            ..Default::default()
+        };
+        settings.schedules[0].since = Some(0);
+        save(&app, &settings).await.unwrap();
+        let minute = 100 * 1440 + 540;
+        tick(&app, minute, |_, _, _, image| {
+            let image = tiny_skia::Pixmap::decode_png(image).unwrap();
+            assert_eq!(image.pixel(0, 0).unwrap().red(), 11);
+            Err("Offline".into())
+        })
+        .await
+        .unwrap();
+        app.write(|db| db.save_setting("summary_accent", "blue")).await.unwrap();
+        tick(&app, minute + 5, |_, _, _, image| {
+            let image = tiny_skia::Pixmap::decode_png(image).unwrap();
+            let pixel = image.pixel(0, 0).unwrap();
+            assert_eq!((pixel.red(), pixel.green(), pixel.blue()), (31, 95, 191));
+            Ok(())
+        })
+        .await
+        .unwrap();
+        assert_eq!(load(&app).await.unwrap().schedules[0].sent, Some(100));
+        drop(app);
+        std::fs::remove_file(path).unwrap();
+    }
+
     #[tokio::test]
     async fn failed_delivery_is_retried_and_success_survives_restart() {
         let path = std::env::temp_dir().join(format!("delivery-{}.db", getrandom::u64().unwrap()));
@@ -664,7 +721,7 @@ mod tests {
             assert!(text.contains("Idle\nUsers 0 (+0)"));
             assert_eq!(text.contains("WAU 1 · MAU 2"), weekly);
             assert_eq!(r.users.iter().sum::<i64>(), 1);
-            assert!(chart::render(&r).unwrap().starts_with(b"\x89PNG"));
+            assert!(chart::render(&r, "green").unwrap().starts_with(b"\x89PNG"));
         }
         drop(db);
         std::fs::remove_file(path).unwrap();

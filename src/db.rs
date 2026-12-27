@@ -188,7 +188,7 @@ pub struct Segment {
     pub model: Option<String>,
 }
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Counts {
     pub users: i64,
     pub sessions: i64,

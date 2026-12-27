@@ -226,7 +226,7 @@ pub fn router(app: App) -> Router {
         // The first section. The others have their own addresses too, so links to them keep working.
         .route("/settings", get(async || Redirect::to("/backups")))
         .route("/settings/mcp", get(mcp::settings::page).post(mcp::settings::update))
-        .route("/appearance", get(appearance::page))
+        .route("/appearance", get(appearance::page).post(appearance::update))
         .route("/backups", get(backups::page).post(backups::create_now))
         .route("/backups/list", get(backups::list_only))
         .route("/backups/settings", post(backups::update))
@@ -241,6 +241,7 @@ pub fn router(app: App) -> Router {
         .route("/backups/{name}/delete", post(backups::delete))
         .fallback(web::no_such_page)
         .layer(middleware::from_fn_with_state(app.clone(), login::protect))
+        .route("/appearance/color", get(appearance::color))
         .route("/health", get(health::show))
         .route("/login", get(login::show).post(login::log_in))
         .route("/logout", post(login::log_out))

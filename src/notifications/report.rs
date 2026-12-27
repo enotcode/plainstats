@@ -1,12 +1,14 @@
 use crate::db::{Counts, DAY, Range, Snapshot};
 use time::OffsetDateTime;
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct AppStats {
     pub name: String,
     pub current: Counts,
     pub previous: Counts,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct Report {
     pub end: i64,
     pub days: usize,

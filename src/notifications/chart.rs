@@ -9,10 +9,8 @@ use crate::overview::grouped;
 type Color = [u8; 3];
 const INK: Color = [23, 32, 34];
 const MUTED: Color = [83, 104, 101];
-const ACCENT: Color = [11, 122, 99];
 const LOWER: Color = [156, 58, 46];
 const LINE: Color = [221, 228, 225];
-const TINT: Color = [231, 245, 239];
 const WHITE: Color = [255, 255, 255];
 const WIDTH: u32 = 960;
 
@@ -70,17 +68,17 @@ fn right(image: &mut Pixmap, label: &str, x: f32, y: f32, size: f32, color: Colo
     text(image, label, x - text_width(label, size), y, size, color);
 }
 
-fn delta(current: i64, previous: i64) -> (String, Color) {
+fn delta(current: i64, previous: i64, accent: Color) -> (String, Color) {
     match current - previous {
         0 => ("0".into(), MUTED),
-        change if change > 0 => (format!("+{}", grouped(change)), ACCENT),
+        change if change > 0 => (format!("+{}", grouped(change)), accent),
         change => (format!("−{}", grouped(-change)), LOWER),
     }
 }
 
-fn trend(image: &mut Pixmap, report: &Report) {
+fn trend(image: &mut Pixmap, report: &Report, accent: Color, tint: Color) {
     text(image, "Active users by day", 42., 341., 30., INK);
-    rect(image, 674., 322., 20., 20., TINT);
+    rect(image, 674., 322., 20., 20., tint);
     text(image, "Days in this report", 706., 341., 22., MUTED);
 
     let (left, right_edge, top, bottom) = (116., 884., 386., 574.);
@@ -104,7 +102,7 @@ fn trend(image: &mut Pixmap, report: &Report) {
         top - 10.,
         right_edge + step / 2. - highlight,
         bottom - top + 20.,
-        TINT,
+        tint,
     );
 
     for i in 0..=4 {
@@ -122,7 +120,7 @@ fn trend(image: &mut Pixmap, report: &Report) {
     if let Some(path) = path.finish() {
         image.stroke_path(
             &path,
-            &paint(ACCENT),
+            &paint(accent),
             &Stroke {
                 width: 4.,
                 ..Stroke::default()
@@ -135,7 +133,7 @@ fn trend(image: &mut Pixmap, report: &Report) {
         if let Some(dot) = PathBuilder::from_circle(x(i), y(count as f64), if i >= first_current { 5. } else { 3.5 }) {
             image.fill_path(
                 &dot,
-                &paint(ACCENT),
+                &paint(accent),
                 tiny_skia::FillRule::Winding,
                 Transform::identity(),
                 None,
@@ -150,15 +148,16 @@ fn trend(image: &mut Pixmap, report: &Report) {
     }
 }
 
-pub fn render(report: &Report) -> Result<Vec<u8>, String> {
+pub fn render(report: &Report, color: &str) -> Result<Vec<u8>, String> {
+    let (accent, tint) = crate::appearance::colors(color);
     let mut apps: Vec<_> = report.apps.iter().collect();
     apps.sort_by_key(|app| Reverse(app.current.users));
     let shown = apps.len().min(5);
     let height = 782 + 54 * shown as u32;
     let mut image = Pixmap::new(WIDTH, height).ok_or("Could not allocate chart")?;
     rect(&mut image, 0., 0., WIDTH as f32, height as f32, WHITE);
-    rect(&mut image, 0., 0., WIDTH as f32, 8., ACCENT);
-    text(&mut image, "Plainstats", 42., 52., 23., ACCENT);
+    rect(&mut image, 0., 0., WIDTH as f32, 8., accent);
+    text(&mut image, "Plainstats", 42., 52., 23., accent);
     right(&mut image, "PRODUCTION", 918., 52., 19., MUTED);
     let title = if report.days == 1 {
         "Daily summary"
@@ -173,7 +172,7 @@ pub fn render(report: &Report) -> Result<Vec<u8>, String> {
         format!("{} – {end} UTC", date(report.end - report.days as i64))
     };
     right(&mut image, &period, 918., 103., 24., MUTED);
-    rect(&mut image, 42., 139., 876., 142., TINT);
+    rect(&mut image, 42., 139., 876., 142., tint);
     let totals = apps.iter().fold([[0i64; 3]; 2], |mut totals, app| {
         for (total, counts) in totals.iter_mut().zip([app.current, app.previous]) {
             total[0] += counts.users;
@@ -184,7 +183,7 @@ pub fn render(report: &Report) -> Result<Vec<u8>, String> {
     });
     for (i, label) in ["Users", "Sessions", "New installs"].into_iter().enumerate() {
         let x = 63. + i as f32 * 292.;
-        let (change, color) = delta(totals[0][i], totals[1][i]);
+        let (change, color) = delta(totals[0][i], totals[1][i], accent);
         text(&mut image, label, x, 176., 25., MUTED);
         text(&mut image, &grouped(totals[0][i]), x, 230., 46., INK);
         text(
@@ -197,7 +196,7 @@ pub fn render(report: &Report) -> Result<Vec<u8>, String> {
         );
     }
 
-    trend(&mut image, report);
+    trend(&mut image, report, accent, tint);
 
     text(
         &mut image,
@@ -233,7 +232,7 @@ pub fn render(report: &Report) -> Result<Vec<u8>, String> {
             name.push('…');
         }
         text(&mut image, &name, 42., y + 4., 25., INK);
-        let (change, color) = delta(app.current.users, app.previous.users);
+        let (change, color) = delta(app.current.users, app.previous.users, accent);
         right(&mut image, &change, 636., y + 4., 24., color);
         for (count, x) in [
             (app.current.users, 490.),

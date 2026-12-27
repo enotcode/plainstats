@@ -4,6 +4,10 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+### Changed
+
+- The accent color is shared across browsers and used in Telegram summaries. The light or dark theme remains local to each browser.
+
 ## [0.4.0]
 
 ### Added
