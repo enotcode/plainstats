@@ -371,12 +371,17 @@ impl Restore {
         db::check(source)?;
         let directory = directory(database);
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+        // Resolve symlinks so every path to the database uses the same restore lock.
+        let lock_directory = fs::canonicalize(database)
+            .map_err(|error| error.to_string())?
+            .with_file_name("backups");
+        fs::create_dir_all(&lock_directory).map_err(|error| error.to_string())?;
         // Keep the lock file in place so every process locks the same inode.
         let lock = fs::OpenOptions::new()
             .write(true)
             .create(true)
             .truncate(false)
-            .open(directory.join(".restore.lock"))
+            .open(lock_directory.join(".restore.lock"))
             .map_err(|error| error.to_string())?;
         lock.try_lock()
             .map_err(|error| format!("another restore may be running: {error}"))?;
@@ -1001,6 +1006,60 @@ mod tests {
         assert!(Restore::prepare(&path, &source).is_ok());
         drop(database);
         fs::remove_dir_all(place).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_lock_is_shared_across_processes_and_symlinks() {
+        use std::process::Command;
+        let (place, path) = new_place("restore-symlink-lock");
+        let source = place.join("source.db").to_str().unwrap().to_owned();
+        let alias_dir = place.join("alias");
+        fs::create_dir_all(&alias_dir).unwrap();
+        let alias = alias_dir.join("database.db");
+        let mut database = Database::open(&path).unwrap();
+        db::back_up(&path, &source).unwrap();
+        std::os::unix::fs::symlink(&path, &alias).unwrap();
+        let first = Restore::prepare(&path, &source).unwrap();
+        let child = |expect_blocked: bool| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "backups::tests::restore_lock_child", "--nocapture"])
+                .env("PLAINSTATS_TEST_RESTORE_PATH", &alias)
+                .env("PLAINSTATS_TEST_RESTORE_SOURCE", &source)
+                .env(
+                    "PLAINSTATS_TEST_RESTORE_BLOCKED",
+                    if expect_blocked { "yes" } else { "no" },
+                )
+                .output()
+                .unwrap()
+        };
+        let blocked = child(true);
+        assert!(blocked.status.success(), "{}", String::from_utf8_lossy(&blocked.stdout));
+        first.finish(&mut database).unwrap();
+        let allowed = child(false);
+        assert!(allowed.status.success(), "{}", String::from_utf8_lossy(&allowed.stdout));
+        drop(database);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn restore_lock_child() {
+        let Some(path) = std::env::var_os("PLAINSTATS_TEST_RESTORE_PATH") else {
+            return;
+        };
+        let source = std::env::var("PLAINSTATS_TEST_RESTORE_SOURCE").unwrap();
+        let blocked = std::env::var("PLAINSTATS_TEST_RESTORE_BLOCKED").unwrap() == "yes";
+        let result = Restore::prepare(path.to_str().unwrap(), &source);
+        if blocked {
+            assert!(
+                result
+                    .err()
+                    .is_some_and(|error| error.contains("another restore may be running"))
+            );
+        } else {
+            assert!(result.is_ok());
+        }
     }
 
     #[test]
