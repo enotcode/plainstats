@@ -6,6 +6,8 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Fixed
 
+- If a backup fails after several were made in the same second, cleanup keeps the newest existing copy.
+
 - Restores through different symbolic links to the same database cannot run at the same time and lose events.
 
 - Startup cleanup no longer removes temporary files used by active backup operations.

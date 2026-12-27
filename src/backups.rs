@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
     path::{Path as FilePath, PathBuf},
     sync::MutexGuard,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 
 use askama::Template;
@@ -266,13 +266,43 @@ fn remove(directory: &FilePath, backup: &Backup) -> io::Result<()> {
 /// Deletes all but the newest ones, for each kind: manual ones do not replace those of the schedule.
 /// Uploaded ones are kept.
 fn remove_old(directory: &FilePath, keep: usize, now: i64) -> io::Result<()> {
-    let mut backups = list(directory)?;
-    // The clock was wrong when those from the future were made. They must not replace the others.
-    backups.sort_by_key(|(backup, _)| backup.time > now);
+    let backups = list(directory)?;
+    // A collision can shift the name forward. For such a file, the modification time
+    // preserves when it was made, even after its shifted name is no longer in the future.
+    let mut backups: Vec<_> = backups
+        .into_iter()
+        .map(|(backup, _)| {
+            let modified = fs::metadata(directory.join(backup.name()))
+                .and_then(|metadata| metadata.modified())
+                .ok()
+                .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
+            // Allow for filesystems that round modification times up to the nearest second.
+            let not_future = modified.is_some_and(|time| time.as_millis() <= now.saturating_add(2000).max(0) as u128);
+            let future = backup.time > now && !not_future;
+            let named = i128::from(backup.time) * 1_000_000;
+            let order = modified.map_or(named, |time| {
+                let modified = time.as_nanos() as i128;
+                if modified < named + 1_000_000_000 {
+                    modified
+                } else {
+                    named
+                }
+            });
+            (backup, (future, std::cmp::Reverse(order)))
+        })
+        .collect();
+    backups.sort_by_key(|(_, order)| *order);
     for kind in [Kind::Manual, Kind::Scheduled] {
-        let same_kind = backups.iter().filter(|(backup, _)| backup.kind == kind);
-        for (old, _) in same_kind.skip(keep) {
-            remove(directory, old)?;
+        let same_kind: Vec<_> = backups.iter().filter(|(backup, _)| backup.kind == kind).collect();
+        let cutoff = keep
+            .checked_sub(1)
+            .and_then(|index| same_kind.get(index))
+            .map(|(_, order)| *order);
+        for (old, order) in same_kind.iter().skip(keep) {
+            // A coarse filesystem timestamp can leave copies tied. Keep all of them.
+            if cutoff.is_none_or(|cutoff| *order != cutoff) {
+                remove(directory, old)?;
+            }
         }
     }
     Ok(())
@@ -464,6 +494,7 @@ pub fn describe(contents: &Contents) -> String {
 
 /// Makes a backup, and deletes those that are too many.
 fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
+    let started = Instant::now();
     let directory = directory(database);
     let failed = |error: io::Error| format!("{}: {error}", directory.display());
     fs::create_dir_all(&directory).map_err(failed)?;
@@ -482,8 +513,9 @@ fn create(database: &str, backup: &Backup, keep: usize) -> Result<(), String> {
     }
     let target = Temporary::new(database)?;
     db::back_up(database, target.path()).map_err(|error| error.to_string())?;
-    let saved = keep_file(&directory, &target, backup.time, backup.kind)?;
-    remove_old(&directory, keep, saved.time).map_err(failed)
+    keep_file(&directory, &target, backup.time, backup.kind)?;
+    let elapsed = i64::try_from(started.elapsed().as_millis()).unwrap_or(i64::MAX);
+    remove_old(&directory, keep, backup.time.saturating_add(elapsed)).map_err(failed)
 }
 
 /// When the next one is made, or `None` if there is no schedule.
@@ -1295,6 +1327,80 @@ mod tests {
         contents.sort();
         assert_eq!(contents, (0..8).map(|i| i.to_string()).collect::<Vec<_>>());
         drop(files);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn repeated_backups_in_one_second_keep_the_newest_contents() {
+        let (place, database) = new_place("same-second-retention");
+        let mut db = Database::open(&database).unwrap();
+        let same = backup(now(), true);
+        for number in 1..=4 {
+            db.add_app(&number.to_string(), &db::AppDetails::default()).unwrap();
+            create(&database, &same, 2).unwrap();
+        }
+        let copies = left(&place);
+        assert_eq!(copies.len(), 2);
+        let mut counts: Vec<_> = copies
+            .iter()
+            .map(|copy| {
+                db::contents(place.join("backups").join(copy.name()).to_str().unwrap())
+                    .unwrap()
+                    .apps
+            })
+            .collect();
+        counts.sort();
+        assert_eq!(counts, [3, 4]);
+        // A later cleanup must still keep the newest, even after all shifted names are in the past.
+        remove_old(&place.join("backups"), 1, same.time + 10_000).unwrap();
+        let left = left(&place);
+        assert_eq!(left.len(), 1);
+        let saved = place.join("backups").join(left[0].name());
+        assert_eq!(db::contents(saved.to_str().unwrap()).unwrap().apps, 4);
+        drop(db);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn retention_keeps_tied_copies_when_the_filesystem_cannot_order_them() {
+        let (place, database) = new_place("same-modification-time");
+        let db = Database::open(&database).unwrap();
+        let same = backup(now(), true);
+        create(&database, &same, 2).unwrap();
+        create(&database, &same, 2).unwrap();
+        let copies = left(&place);
+        let modified = UNIX_EPOCH + Duration::from_millis(same.time as u64);
+        for copy in &copies {
+            fs::File::open(place.join("backups").join(copy.name()))
+                .unwrap()
+                .set_times(fs::FileTimes::new().set_modified(modified))
+                .unwrap();
+        }
+        remove_old(&place.join("backups"), 1, same.time + 10_000).unwrap();
+        assert_eq!(left(&place).len(), 2, "neither copy can be safely identified as older");
+        drop(db);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn failed_backup_keeps_the_newest_copy_made_in_the_same_second() {
+        let (place, database) = new_place("same-second-failure");
+        let mut db = Database::open(&database).unwrap();
+        let same = backup(now(), true);
+        db.add_app("first", &db::AppDetails::default()).unwrap();
+        create(&database, &same, 2).unwrap();
+        db.add_app("second", &db::AppDetails::default()).unwrap();
+        create(&database, &same, 2).unwrap();
+        let before = left(&place);
+        assert_eq!(before.len(), 2);
+        drop(db);
+        // The next backup cannot be made, after retention is reduced to one.
+        fs::remove_file(&database).unwrap();
+        assert!(create(&database, &same, 1).is_err());
+        let after = left(&place);
+        assert_eq!(after, [before[0].clone()], "the newest copy must survive");
+        let saved = place.join("backups").join(after[0].name());
+        assert_eq!(db::contents(saved.to_str().unwrap()).unwrap().apps, 2);
         fs::remove_dir_all(place).unwrap();
     }
 
