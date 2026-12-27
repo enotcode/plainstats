@@ -4,6 +4,10 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+### Fixed
+
+- Restoring a backup from the command line waits for an active Telegram operation, so it cannot overwrite the restored notification settings.
+
 ### Changed
 
 - The accent color is shared across browsers and used in Telegram summaries. The light or dark theme remains local to each browser.

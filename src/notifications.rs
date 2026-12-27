@@ -99,6 +99,11 @@ impl Default for Settings {
         }
     }
 }
+async fn lock_across_processes(app: &App) -> Result<std::fs::File, String> {
+    let path = app.config.database.clone();
+    blocking_result(move || crate::backups::lock_notifications(&path)).await
+}
+
 async fn load(app: &App) -> Result<Settings, String> {
     app.read(|db| db.setting("telegram"))
         .await?
@@ -348,6 +353,10 @@ pub async fn update(
     Form(form): Form<Changes>,
 ) -> Response {
     let _guard = app.notifications.lock().await;
+    let _file_lock = match lock_across_processes(&app).await {
+        Ok(lock) => lock,
+        Err(error) => return respond::<Page>(Err(error)),
+    };
     let mut settings = match load(&app).await {
         Ok(settings) => settings,
         Err(error) => return respond::<Page>(Err(error)),
@@ -377,6 +386,7 @@ async fn tick(
     send: impl Fn(&str, i64, &str, &[u8]) -> Result<(), String> + Copy + Send + 'static,
 ) -> Result<(), String> {
     let _guard = app.notifications.lock().await;
+    let _file_lock = lock_across_processes(app).await?;
     let mut s = load(app).await?;
     if s.token.is_empty() {
         return Ok(());
@@ -455,6 +465,64 @@ pub async fn keep_schedule(app: App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cli_restore_does_not_let_a_pending_delivery_overwrite_settings() {
+        use std::sync::{Barrier, OnceLock};
+        static STARTED: OnceLock<Barrier> = OnceLock::new();
+        static RELEASE: OnceLock<Barrier> = OnceLock::new();
+        let started = STARTED.get_or_init(|| Barrier::new(2));
+        let release = RELEASE.get_or_init(|| Barrier::new(2));
+        let place = std::env::temp_dir().join(format!("restore-delivery-{}", getrandom::u64().unwrap()));
+        std::fs::create_dir_all(&place).unwrap();
+        let path = place.join("plainstats.db").to_str().unwrap().to_owned();
+        let copy = place.join("source.db").to_str().unwrap().to_owned();
+        let app = App::new(crate::Config {
+            address: String::new(),
+            database: path.clone(),
+            user: String::new(),
+            password: String::new(),
+            rate_limit: 0,
+            update_check: false,
+            notifications: true,
+        })
+        .unwrap();
+        let restored = Settings {
+            token: "old:bot".into(),
+            chat: "111".into(),
+            ..Default::default()
+        };
+        save(&app, &restored).await.unwrap();
+        crate::db::back_up(&path, &copy).unwrap();
+        let mut current = Settings {
+            token: "new:bot".into(),
+            chat: "222".into(),
+            ..Default::default()
+        };
+        current.schedules[0].since = Some(0);
+        save(&app, &current).await.unwrap();
+        let sender = app.clone();
+        let delivery = tokio::spawn(async move {
+            tick(&sender, 100 * 1440 + 540, |_, _, _, _| {
+                STARTED.get().unwrap().wait();
+                RELEASE.get().unwrap().wait();
+                Ok(())
+            })
+            .await
+            .unwrap();
+        });
+        tokio::task::spawn_blocking(move || started.wait()).await.unwrap();
+        let restored_path = path.clone();
+        let restoring = tokio::task::spawn_blocking(move || crate::backups::restore_file(&restored_path, &copy));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        tokio::task::spawn_blocking(move || release.wait()).await.unwrap();
+        delivery.await.unwrap();
+        restoring.await.unwrap().unwrap();
+        let actual = load(&app).await.unwrap();
+        assert_eq!((actual.token.as_str(), actual.chat.as_str()), ("old:bot", "111"));
+        drop(app);
+        std::fs::remove_dir_all(place).unwrap();
+    }
+
     #[tokio::test]
     async fn retry_keeps_the_original_report_after_apps_change() {
         use crate::db::AppDetails;

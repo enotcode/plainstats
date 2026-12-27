@@ -320,6 +320,21 @@ pub fn receive(database: &str, input: &mut impl Read) -> Result<Temporary, Strin
     }
 }
 
+/// Coordinates notification changes with restores in other processes.
+pub fn lock_notifications(database: &str) -> Result<fs::File, String> {
+    let database = fs::canonicalize(database).map_err(|error| error.to_string())?;
+    let mut path = database.into_os_string();
+    path.push(".notifications.lock");
+    let file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)
+        .map_err(|error| error.to_string())?;
+    file.lock().map_err(|error| error.to_string())?;
+    Ok(file)
+}
+
 /// What a restore needs, made without blocking anyone.
 struct Restore {
     /// Held from before the current copy is made until replacement completes.
@@ -374,6 +389,7 @@ impl Restore {
     /// first step. Others that want to write have to wait, also in other processes: what they store is either in this
     /// backup or in the restored database.
     fn finish(self, database: &mut Database) -> Result<Backup, String> {
+        let _notifications = lock_notifications(&self.database)?;
         // Older backups are not deleted now: the restored one could be among them.
         let mut saved = Backup {
             time: now(),
