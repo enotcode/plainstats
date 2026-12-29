@@ -2005,6 +2005,20 @@ fn abandoned_backup_directories_are_cleaned_without_touching_other_files() {
 }
 
 #[test]
+fn backup_preserves_source_inside_an_abandoned_directory() {
+    let database = new_place();
+    let parent = std::path::Path::new(&database).parent().unwrap();
+    let abandoned = parent.join(".plainstats-backup-0123456789abcdef");
+    std::fs::create_dir(&abandoned).unwrap();
+    let source = abandoned.join("copy.db");
+    drop(Database::open(source.to_str().unwrap()).unwrap());
+    let target = parent.join("saved.db");
+    db::back_up(source.to_str().unwrap(), target.to_str().unwrap()).unwrap();
+    assert!(source.exists());
+    db::check(target.to_str().unwrap()).unwrap();
+}
+
+#[test]
 fn backup_refuses_to_replace_a_database_with_companion_files() {
     let source = new_database();
     let target = new_database();
@@ -2073,11 +2087,11 @@ fn damage(path: &str) {
 
 /// The files in the directory of the backups.
 fn backup_files(database: &str) -> Vec<String> {
-    let directory = std::path::Path::new(database).with_file_name("backups");
+    let directory = std::path::Path::new(database).with_file_name("plainstats.db.backups");
     let files = std::fs::read_dir(directory).unwrap();
     files
         .map(|file| file.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name != ".restore.lock" && name != ".temporary.lock")
+        .filter(|name| name != ".restore.lock" && name != ".temporary.lock" && name != ".plainstats-backup.lock")
         .collect()
 }
 
@@ -2105,7 +2119,11 @@ fn restoring_replaces_an_open_database() {
     );
     let files = backup_files(&path);
     assert_eq!(files.len(), 1, "nothing temporary is left: {files:?}");
-    let before = format!("{}/{}", path.replace("/plainstats.db", "/backups"), files[0]);
+    let before = format!(
+        "{}/{}",
+        path.replace("/plainstats.db", "/plainstats.db.backups"),
+        files[0]
+    );
     assert_eq!(stored(&before), 2, "it can be undone");
 
     database.insert(&batch("B")).unwrap();
@@ -2140,7 +2158,7 @@ fn restoring_loses_no_events_that_arrive_meanwhile() {
         server.join().unwrap()
     });
 
-    let directory = path.replace("/plainstats.db", "/backups");
+    let directory = path.replace("/plainstats.db", "/plainstats.db.backups");
     let saved = backup_files(&path)
         .into_iter()
         .map(|file| format!("{directory}/{file}"));
@@ -2304,7 +2322,11 @@ async fn uploaded_backups_can_be_checked_and_restored() {
     assert!(finished_list(&server).await.contains("The file was not added"));
 
     let backup = again.replace("?restore=", "/");
-    damage(&format!("{}{backup}", path.replace("/plainstats.db", "")));
+    damage(&format!(
+        "{}{}",
+        path.replace("/plainstats.db", "/plainstats.db.backups"),
+        backup.strip_prefix("/backups").unwrap()
+    ));
     for action in ["check", "restore"] {
         post(&server, &format!("{backup}/{action}"), "").await;
         let list = finished_list(&server).await;

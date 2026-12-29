@@ -184,13 +184,9 @@ impl Drop for Temporary {
 
 fn directory(database: &str) -> PathBuf {
     let path = fs::canonicalize(database).unwrap_or_else(|_| FilePath::new(database).to_path_buf());
-    if path.file_name().is_some_and(|name| name == "plainstats.db") {
-        path.with_file_name("backups")
-    } else {
-        let mut name = path.file_name().unwrap_or_default().to_os_string();
-        name.push(".backups");
-        path.with_file_name(name)
-    }
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".backups");
+    path.with_file_name(name)
 }
 
 /// The lock file stays in place so every process locks the same file.
@@ -1148,7 +1144,7 @@ mod tests {
         database.add_session(b"new", 0, 100).unwrap();
         let saved = restore.finish(&mut database).unwrap();
 
-        let saved = place.join("backups").join(saved.name());
+        let saved = place.join("plainstats.db.backups").join(saved.name());
         let saved = db::check(saved.to_str().unwrap()).unwrap();
         assert_eq!(
             (saved.apps, saved.events),
@@ -1158,7 +1154,7 @@ mod tests {
         assert_eq!(db::contents(&path).unwrap().events, 0);
         assert!(database.has_session(b"new", 0).unwrap());
         assert!(!database.has_session(b"ended", 0).unwrap());
-        assert_eq!(list(&place.join("backups")).unwrap().len(), 1);
+        assert_eq!(list(&place.join("plainstats.db.backups")).unwrap().len(), 1);
         drop(database);
         fs::remove_dir_all(place).unwrap();
     }
@@ -1188,7 +1184,7 @@ mod tests {
             &place,
             &[uploaded.clone(), backup(2 * DAY, true), backup(3 * DAY, true)],
         );
-        remove_old(&place.join("backups"), 1, 4 * DAY).unwrap();
+        remove_old(&place.join("plainstats.db.backups"), 1, 4 * DAY).unwrap();
         let left = left(&place);
         fs::remove_dir_all(&place).unwrap();
         assert_eq!(left, [backup(3 * DAY, true), uploaded]);
@@ -1245,7 +1241,7 @@ mod tests {
     fn new_place(name: &str) -> (PathBuf, String) {
         let place = std::env::temp_dir().join(format!("plainstats-{name}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&place);
-        fs::create_dir_all(place.join("backups")).unwrap();
+        fs::create_dir_all(place.join("plainstats.db.backups")).unwrap();
         let database = place.join("plainstats.db").to_str().unwrap().to_owned();
         (place, database)
     }
@@ -1265,14 +1261,28 @@ mod tests {
         fs::remove_dir_all(place).unwrap();
     }
 
+    #[test]
+    fn legacy_backups_are_not_removed_by_new_backup_retention() {
+        let (place, database) = new_place("legacy-preserved");
+        let legacy = place.join("backups");
+        fs::create_dir(&legacy).unwrap();
+        let old = legacy.join(backup(DAY, false).name());
+        fs::write(&old, "another database").unwrap();
+        let db = Database::open(&database).unwrap();
+        create(&database, &backup(now(), false), 1).unwrap();
+        assert_eq!(fs::read(&old).unwrap(), b"another database");
+        drop(db);
+        fs::remove_dir_all(place).unwrap();
+    }
+
     fn write(place: &FilePath, backups: &[Backup]) {
         for backup in backups {
-            fs::write(place.join("backups").join(backup.name()), "").unwrap();
+            fs::write(place.join("plainstats.db.backups").join(backup.name()), "").unwrap();
         }
     }
 
     fn left(place: &FilePath) -> Vec<Backup> {
-        let left = list(&place.join("backups")).unwrap();
+        let left = list(&place.join("plainstats.db.backups")).unwrap();
         left.into_iter().map(|(backup, _)| backup).collect()
     }
 
@@ -1300,8 +1310,10 @@ mod tests {
     async fn startup_cleanup_finishes_before_a_manual_backup() {
         let (place, database) = new_place("startup-cleanup");
         let old = backup(DAY, true).name();
-        let unfinished = place.join("backups").join(format!("{old}{UNFINISHED}"));
-        let journal = place.join("backups").join(format!("{old}{UNFINISHED}-journal"));
+        let unfinished = place.join("plainstats.db.backups").join(format!("{old}{UNFINISHED}"));
+        let journal = place
+            .join("plainstats.db.backups")
+            .join(format!("{old}{UNFINISHED}-journal"));
         fs::write(&unfinished, "interrupted").unwrap();
         fs::write(&journal, "journal").unwrap();
         let app = new_app(database);
@@ -1330,7 +1342,7 @@ mod tests {
         let counts: Vec<_> = copies
             .iter()
             .map(|copy| {
-                db::contents(place.join("backups").join(copy.name()).to_str().unwrap())
+                db::contents(place.join("plainstats.db.backups").join(copy.name()).to_str().unwrap())
                     .unwrap()
                     .apps
             })
@@ -1350,7 +1362,7 @@ mod tests {
                 file
             })
             .collect();
-        let directory = place.join("backups");
+        let directory = place.join("plainstats.db.backups");
         std::thread::scope(|scope| {
             for file in &files {
                 let directory = &directory;
@@ -1373,7 +1385,7 @@ mod tests {
     #[test]
     fn a_reused_backup_name_can_finish_in_the_next_second() {
         let (place, _) = new_place("second-boundary");
-        let directory = place.join("backups");
+        let directory = place.join("plainstats.db.backups");
         // Two earlier copies have shifted names. The original name is free again.
         let newest = backup(DAY, true);
         let oldest = backup(DAY + 1000, true);
@@ -1394,7 +1406,7 @@ mod tests {
     #[test]
     fn backup_list_orders_reused_names_by_completion_time() {
         let (place, _) = new_place("display-order");
-        let directory = place.join("backups");
+        let directory = place.join("plainstats.db.backups");
         let newest = backup(DAY, true);
         let older = backup(DAY + 1000, true);
         for (copy, offset) in [(&older, 900), (&newest, 1100)] {
@@ -1426,7 +1438,7 @@ mod tests {
         let mut counts: Vec<_> = copies
             .iter()
             .map(|copy| {
-                db::contents(place.join("backups").join(copy.name()).to_str().unwrap())
+                db::contents(place.join("plainstats.db.backups").join(copy.name()).to_str().unwrap())
                     .unwrap()
                     .apps
             })
@@ -1434,10 +1446,10 @@ mod tests {
         counts.sort();
         assert_eq!(counts, [3, 4]);
         // A later cleanup must still keep the newest, even after all shifted names are in the past.
-        remove_old(&place.join("backups"), 1, same.time + 10_000).unwrap();
+        remove_old(&place.join("plainstats.db.backups"), 1, same.time + 10_000).unwrap();
         let left = left(&place);
         assert_eq!(left.len(), 1);
-        let saved = place.join("backups").join(left[0].name());
+        let saved = place.join("plainstats.db.backups").join(left[0].name());
         assert_eq!(db::contents(saved.to_str().unwrap()).unwrap().apps, 4);
         drop(db);
         fs::remove_dir_all(place).unwrap();
@@ -1453,12 +1465,12 @@ mod tests {
         let copies = left(&place);
         let modified = UNIX_EPOCH + Duration::from_millis(same.time as u64);
         for copy in &copies {
-            fs::File::open(place.join("backups").join(copy.name()))
+            fs::File::open(place.join("plainstats.db.backups").join(copy.name()))
                 .unwrap()
                 .set_times(fs::FileTimes::new().set_modified(modified))
                 .unwrap();
         }
-        remove_old(&place.join("backups"), 1, same.time + 10_000).unwrap();
+        remove_old(&place.join("plainstats.db.backups"), 1, same.time + 10_000).unwrap();
         assert_eq!(left(&place).len(), 2, "neither copy can be safely identified as older");
         drop(db);
         fs::remove_dir_all(place).unwrap();
@@ -1481,7 +1493,7 @@ mod tests {
         assert!(create(&database, &same, 1).is_err());
         let after = left(&place);
         assert_eq!(after, [before[0].clone()], "the newest copy must survive");
-        let saved = place.join("backups").join(after[0].name());
+        let saved = place.join("plainstats.db.backups").join(after[0].name());
         assert_eq!(db::contents(saved.to_str().unwrap()).unwrap().apps, 2);
         fs::remove_dir_all(place).unwrap();
     }
@@ -1519,9 +1531,15 @@ mod tests {
     fn only_old_backups_of_the_same_kind_are_deleted() {
         let (place, database) = new_place("old");
         let _open = db::Database::open(&database).unwrap();
-        fs::write(place.join("backups/notes.db"), "mine").unwrap();
+        fs::write(place.join("plainstats.db.backups/notes.db"), "mine").unwrap();
         for suffix in [UNFINISHED, ".unfinished-journal"] {
-            fs::write(place.join("backups").join(backup(DAY, false).name() + suffix), "").unwrap();
+            fs::write(
+                place
+                    .join("plainstats.db.backups")
+                    .join(backup(DAY, false).name() + suffix),
+                "",
+            )
+            .unwrap();
         }
 
         create(&database, &backup(DAY, true), 2).unwrap();
@@ -1529,7 +1547,7 @@ mod tests {
             create(&database, &backup(day * DAY, false), 2).unwrap();
         }
         let left = left(&place);
-        let files = fs::read_dir(place.join("backups"))
+        let files = fs::read_dir(place.join("plainstats.db.backups"))
             .unwrap()
             .filter(|file| {
                 ![".temporary.lock", ".plainstats-backup.lock"]

@@ -621,7 +621,7 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
         Ok(())
     };
     check_target()?;
-    clean_backup_temporary(&directory)?;
+    clean_backup_temporary_except(&directory, Some(&source))?;
     let lock = backup_temporary_lock(&directory)?;
     lock.lock_shared()?;
     // A private directory prevents concurrent backups from sharing a temporary file.
@@ -658,6 +658,10 @@ fn backup_temporary_lock(directory: &Path) -> std::io::Result<fs::File> {
 
 /// Remove abandoned copies only when no backup in this directory is running.
 pub fn clean_backup_temporary(directory: &Path) -> std::io::Result<()> {
+    clean_backup_temporary_except(directory, None)
+}
+
+fn clean_backup_temporary_except(directory: &Path, protected: Option<&Path>) -> std::io::Result<()> {
     let lock = backup_temporary_lock(directory)?;
     if lock.try_lock().is_err() {
         return Ok(());
@@ -672,6 +676,9 @@ pub fn clean_backup_temporary(directory: &Path) -> std::io::Result<()> {
             continue;
         }
         let path = entry.path();
+        if protected.is_some_and(|source| source.starts_with(&path)) {
+            continue;
+        }
         // Do not remove unrecognized files, directories, or symlinks.
         let files = fs::read_dir(&path)?.collect::<Result<Vec<_>, _>>()?;
         if files.iter().all(|file| {

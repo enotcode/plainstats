@@ -16,12 +16,13 @@ What is new for those who use Plainstats, the newest version first. The format f
 - A command-line backup leaves an existing `.unfinished` file alone. It refuses to replace a target that has SQLite journal files beside it, which could otherwise change the contents of the new copy.
 - Interrupted backup copies are cleaned up at startup and before another backup in the same directory. Active copies are kept.
 - A batch arriving during a command-line restore is checked against the restored apps before it is saved, so the server cannot confirm events for an app that no longer exists.
+- A backup can be made from a database inside an interrupted backup directory without cleanup deleting the source.
 - Links to a deleted app no longer show its events while they are being deleted in the background.
 - **Funnels** trims spaces around event names, reports invalid steps, and shows very small conversions and drop-offs without rounding them to 0% or 100%.
 
 ### Changed
 
-- Databases in the same directory now have separate backup directories. The default `plainstats.db` keeps using `backups`. For another filename, the directory is named after the database with `.backups` appended. Older copies remain in `backups` and can be imported.
+- Databases in the same directory now have separate backup directories. Each directory is named after its database with `.backups` appended. Older copies remain in `backups` and can be imported.
 - An explicitly invalid `isTestMode` value rejects the whole event batch with HTTP 422, rather than counting it as production. Boolean values and the strings `true` and `false` are accepted.
 
 ## [0.4.1]
