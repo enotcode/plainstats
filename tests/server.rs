@@ -1644,6 +1644,15 @@ fn events_of_a_deleted_app_are_deleted_in_steps() {
     assert_eq!(db::contents(&path).unwrap().events, 500);
     let shown = |path: &str| db::read(path, |database| database.latest(&db::Filter::default(), 0, 10, |_| ())).unwrap();
     assert!(shown(&path).is_empty());
+    // A saved link can still name the deleted app while its events are on disk.
+    db::read(&path, |snapshot| {
+        let selection = plainstats::selection::Selection::until_now("ABC".into(), true, 365, Default::default());
+        let range = selection.range(&snapshot.apps()?);
+        assert!(range.app_ids.is_empty());
+        assert!(snapshot.events(&range)?.is_empty());
+        Ok(())
+    })
+    .unwrap();
 
     // The server was stopped in between. The app must not come back, although there is no other.
     drop(database);

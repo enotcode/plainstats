@@ -115,7 +115,10 @@ impl Selection {
             app_ids: if self.app.is_empty() {
                 apps.iter().map(|app| app.id.clone()).collect()
             } else {
-                vec![self.app.clone()]
+                apps.iter()
+                    .filter(|app| app.id == self.app)
+                    .map(|app| app.id.clone())
+                    .collect()
             },
             is_test: self.is_test,
             from: self.first_day() * DAY,
