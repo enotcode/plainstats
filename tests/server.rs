@@ -1934,6 +1934,19 @@ fn backup_has_everything_that_is_stored() {
     assert_eq!((stored(&path), stored(&copy)), (2, 2), "nothing is lost by a mistake");
 }
 
+#[test]
+fn backup_preserves_an_existing_unfinished_file() {
+    let target = new_database();
+    let source = format!("{target}.unfinished");
+    let mut database = Database::open(&source).unwrap();
+    let batch = plainstats::event::parse_batch(json!([event("A")]).to_string().as_bytes()).unwrap();
+    database.insert(&batch).unwrap();
+    db::back_up(&source, &target).unwrap();
+    for path in [&source, &target] {
+        assert_eq!(db::read(path, |database| database.count_events("ABC")).unwrap(), 1);
+    }
+}
+
 /// The path of a database in a directory of its own, because the backups are next to it.
 fn new_place() -> String {
     let directory = format!("{}.directory", new_database());

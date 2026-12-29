@@ -595,17 +595,24 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
             return Err("the copy would replace the database itself".into());
         }
     }
-    let unfinished = format!("{target}.unfinished");
-    // Left behind if an earlier backup was interrupted.
-    if fs::exists(&unfinished)? {
-        fs::remove_file(&unfinished)?;
-    }
-    let result = copy(path, &unfinished)
-        .and_then(|()| Ok(check(&unfinished)?))
+    // A private directory prevents concurrent backups from sharing a temporary file.
+    let temporary = loop {
+        let name = format!(".plainstats-backup-{}", hex::encode(getrandom::u64()?.to_le_bytes()));
+        let temporary = directory.join(name);
+        match fs::create_dir(&temporary) {
+            Ok(()) => break temporary,
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    };
+    let unfinished = temporary.join("copy.db");
+    let temporary_path = unfinished.to_str().ok_or("the temporary path is not valid text");
+    let result = temporary_path
+        .map_err(|error| -> Box<dyn Error> { error.into() })
+        .and_then(|path_to_copy| copy(path, path_to_copy).and_then(|()| Ok(check(path_to_copy)?)))
         .and_then(|_| Ok(fs::rename(&unfinished, target)?));
-    if result.is_err() {
-        let _ = fs::remove_file(&unfinished);
-    }
+    let _ = fs::remove_file(&unfinished);
+    let _ = fs::remove_dir(&temporary);
     result
 }
 
