@@ -4,6 +4,8 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+## [0.5.0]
+
 ### Added
 
 - **Events → Funnels** shows how many users reached each step in a sequence of events and how many converted from the first and previous steps.
