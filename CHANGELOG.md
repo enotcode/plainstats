@@ -14,7 +14,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 - Cleanup keeps the newest backup when it reuses a filename and finishes in a later second.
 - The backup list orders local copies by when they were completed, including copies whose filenames were reused.
 - A command-line backup leaves an existing `.unfinished` file alone. It refuses to replace a target that has SQLite journal files beside it, which could otherwise change the contents of the new copy.
-- Interrupted backup copies are cleaned up at startup and before another backup in the same directory. Active copies are kept.
+- Interrupted backup copies are cleaned up at startup and after another backup in the same directory. Active copies are kept.
 - A batch arriving during a command-line restore is checked against the restored apps before it is saved, so the server cannot confirm events for an app that no longer exists.
 - A backup can be made from a database inside an interrupted backup directory without cleanup deleting the source.
 - Links to a deleted app no longer show its events while they are being deleted in the background.

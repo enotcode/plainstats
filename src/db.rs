@@ -586,11 +586,13 @@ fn lacks_indexes(connection: &Connection) -> rusqlite::Result<bool> {
 
 /// Saves a copy and checks it, while the server can keep writing. An earlier copy at the target is replaced once the new one is complete.
 pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
-    let source = fs::canonicalize(path).map_err(|error| format!("{path}: {error}"))?;
     let place = Path::new(target);
     let directory = place.parent().filter(|parent| !parent.as_os_str().is_empty());
     let directory =
         fs::canonicalize(directory.unwrap_or(Path::new("."))).map_err(|error| format!("{target}: {error}"))?;
+    let lock = backup_temporary_lock(&directory)?;
+    lock.lock_shared()?;
+    let source = fs::canonicalize(path).map_err(|error| format!("{path}: {error}"))?;
     let place = directory.join(place.file_name().ok_or("the target has to be a file")?);
     // The files next to a database belong to it too.
     for suffix in ["", "-wal", "-shm"] {
@@ -621,9 +623,6 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
         Ok(())
     };
     check_target()?;
-    clean_backup_temporary_except(&directory, Some(&source))?;
-    let lock = backup_temporary_lock(&directory)?;
-    lock.lock_shared()?;
     // A private directory prevents concurrent backups from sharing a temporary file.
     let temporary = loop {
         let name = format!(".plainstats-backup-{}", hex::encode(getrandom::u64()?.to_le_bytes()));
@@ -645,6 +644,9 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
         });
     let _ = fs::remove_file(&unfinished);
     let _ = fs::remove_dir(&temporary);
+    drop(lock);
+    // A competing cleanup could run before this one, so protect the source throughout the copy.
+    let _ = clean_backup_temporary_except(&directory, Some(&source));
     result
 }
 
