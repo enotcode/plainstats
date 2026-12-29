@@ -150,6 +150,8 @@ To update again later, run `git checkout main` first.
 
 Plainstats makes a backup every day and keeps the last 7. Under **Settings → Backups**, you can change that or turn it off, make one at once, and download them. They are in the directory `backups` next to the database, so each one needs as much space as the database. If the disk is too full, the page says so.
 
+For a database with another filename, backups are stored next to it in a directory named after the database with `.backups` appended. Older versions used the shared `backups` directory for every database. Those files stay there and can be imported using **Use a downloaded backup**.
+
 This protects from mistakes and failed updates, but not from losing the server or its volume: [keep some on a different computer](#keep-backups-outside-of-the-server).
 
 #### Check and restore

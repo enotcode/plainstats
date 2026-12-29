@@ -183,7 +183,14 @@ impl Drop for Temporary {
 }
 
 fn directory(database: &str) -> PathBuf {
-    FilePath::new(database).with_file_name("backups")
+    let path = fs::canonicalize(database).unwrap_or_else(|_| FilePath::new(database).to_path_buf());
+    if path.file_name().is_some_and(|name| name == "plainstats.db") {
+        path.with_file_name("backups")
+    } else {
+        let mut name = path.file_name().unwrap_or_default().to_os_string();
+        name.push(".backups");
+        path.with_file_name(name)
+    }
 }
 
 /// The lock file stays in place so every process locks the same file.
@@ -414,9 +421,8 @@ impl Restore {
         let directory = directory(database);
         fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
         // Resolve symlinks so every path to the database uses the same restore lock.
-        let lock_directory = fs::canonicalize(database)
-            .map_err(|error| error.to_string())?
-            .with_file_name("backups");
+        let canonical = fs::canonicalize(database).map_err(|error| error.to_string())?;
+        let lock_directory = self::directory(canonical.to_str().ok_or("the path of the database is not valid text")?);
         fs::create_dir_all(&lock_directory).map_err(|error| error.to_string())?;
         // Keep the lock file in place so every process locks the same inode.
         let lock = fs::OpenOptions::new()
@@ -1241,6 +1247,21 @@ mod tests {
         fs::create_dir_all(place.join("backups")).unwrap();
         let database = place.join("plainstats.db").to_str().unwrap().to_owned();
         (place, database)
+    }
+
+    #[test]
+    fn databases_in_one_directory_keep_separate_backups() {
+        let (place, first) = new_place("separate-databases");
+        let second = place.join("other.db").to_str().unwrap().to_owned();
+        let first_db = Database::open(&first).unwrap();
+        let second_db = Database::open(&second).unwrap();
+        create(&first, &backup(now(), true), 1).unwrap();
+        create(&second, &backup(now(), true), 1).unwrap();
+        assert_ne!(directory(&first), directory(&second));
+        assert_eq!(list(&directory(&first)).unwrap().len(), 1);
+        assert_eq!(list(&directory(&second)).unwrap().len(), 1);
+        drop((first_db, second_db));
+        fs::remove_dir_all(place).unwrap();
     }
 
     fn write(place: &FilePath, backups: &[Backup]) {
