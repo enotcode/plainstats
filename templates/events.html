@@ -27,6 +27,7 @@
       <nav class="flex flex-wrap gap-x-6 gap-y-2" aria-label="Kinds of events">
         <a class="tab" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}&amp;from=app"{% if !from_sdk %} aria-current="true"{% endif %}>Your events <span class="font-normal text-muted tabular-nums">{{ own_count }}</span></a>
         <a class="tab" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}&amp;from=sdk"{% if from_sdk %} aria-current="true"{% endif %}>Sent by the SDK <span class="font-normal text-muted tabular-nums">{{ sdk_count }}</span></a>
+        <a class="tab" href="/funnels?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Funnels</a>
         {% if has_errors %}<a class="tab" href="/errors?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Errors</a>{% endif %}
       </nav>
       {% if !rows.is_empty() %}

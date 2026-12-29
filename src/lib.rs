@@ -11,6 +11,7 @@ pub mod errors;
 pub mod event;
 pub mod event_page;
 pub mod events;
+pub mod funnels;
 pub mod health;
 pub mod highlights;
 pub mod icons;
@@ -204,6 +205,7 @@ pub fn router(app: App) -> Router {
         .route("/", get(overview::page))
         .route("/events", get(events::page))
         .route("/event", get(event_page::page))
+        .route("/funnels", get(funnels::page))
         .route("/errors", get(errors::page))
         .route("/retention", get(retention::page))
         .route("/live", get(web::live))

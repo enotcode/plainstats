@@ -63,7 +63,7 @@ impl Segment {
         }
     }
 
-    fn pairs(&self) -> impl Iterator<Item = (&'static str, &str)> {
+    pub(crate) fn pairs(&self) -> impl Iterator<Item = (&'static str, &str)> {
         [
             ("version", &self.version),
             ("platform", &self.platform),

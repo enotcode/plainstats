@@ -1,0 +1,64 @@
+{% extends "base.html" %}
+{% import "empty.html" as empty %}
+{% import "icon.html" as icon %}
+{% block title %}Funnels{% endblock %}
+{% block head %}<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"historyCacheSize":0}'>
+  <script src="{{ crate::assets::url("counting.js") }}" defer></script>
+  <script src="{{ crate::assets::url("htmx.js") }}" defer></script>{% endblock %}
+{% block nav %}<a class="nav" href="/?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Overview</a>
+          <a class="nav" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}" aria-current="page">Events</a>
+          <a class="nav" href="/retention?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Retention</a>
+          <a class="nav" href="/live?app={{ app|urlencode }}">Live</a>
+          <a class="nav" href="/apps">My apps</a>
+          <a class="nav" href="/settings">Settings</a>{% endblock %}
+{% block content %}
+    {% if apps.is_empty() %}
+    <h1 class="sr-only">Funnels</h1>
+    {% include "no_apps.html" %}
+    {% else %}
+    <a class="group inline-flex items-center gap-2.5 text-sm text-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent" href="/events?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}"><span class="size-2 rotate-45 border-b-2 border-l-2 border-accent" aria-hidden="true"></span>All events</a>
+    <div class="mt-3 flex flex-wrap items-baseline gap-x-5 gap-y-1">
+      <h1 class="text-2xl font-semibold tracking-tight sm:text-3xl">Funnels</h1>
+    </div>
+    <div class="relative mt-4 flex flex-wrap items-baseline gap-x-5 gap-y-2 text-lg font-semibold tracking-tight" role="group" aria-label="Filters">
+      {% include "filters.html" %}
+    </div>
+    <p class="mt-8 max-w-prose text-muted">Choose 2 to 5 events in order. Each user counts once per app, even across sessions. Other events between steps are fine. Every step must match the filters above.</p>
+    <div class="mt-8 grid items-start gap-10 lg:grid-cols-[20rem_1fr]">
+      <form method="get" action="/funnels">
+        <input type="hidden" name="app" value="{{ app }}">
+        <input type="hidden" name="mode" value="{% if is_test %}test{% else %}production{% endif %}">
+        <input type="hidden" name="days" value="{{ days }}">
+        {% for (key, value) in segment.pairs() %}<input type="hidden" name="{{ key }}" value="{{ value }}">{% endfor %}
+        <datalist id="names">
+          {% for name in names %}<option value="{{ name }}"></option>{% endfor %}
+        </datalist>
+        {% for name in inputs %}
+        <label class="mb-3 block text-sm font-semibold">Step {{ loop.index }}
+          <input class="field font-normal" name="step" value="{{ name }}" list="names" autocomplete="off" spellcheck="false" {% if loop.index <= 2 %}required placeholder="Event name"{% else %}placeholder="Optional"{% endif %}>
+        </label>
+        {% endfor %}
+        <button class="button mt-3" type="submit">Show funnel</button>
+      </form>
+      {% if !steps.is_empty() %}
+      <section class="min-w-0">
+        <h2 class="text-xl font-semibold tracking-tight">Conversion</h2>
+        <ol>
+          {% for step in steps %}
+          <li class="mt-6">
+            <div class="flex items-baseline justify-between gap-4">
+              <h3 class="font-semibold wrap-anywhere">{{ loop.index }}. {{ step.name }}</h3>
+              <span class="shrink-0 tabular-nums" data-users>{{ step.users }} {% if step.users == "1" %}user{% else %}users{% endif %}</span>
+            </div>
+            <svg class="my-2 block h-3 w-full rounded bg-line" aria-hidden="true">{% if step.overall != "–" %}<rect class="fill-accent" width="{{ step.overall }}" height="12" rx="3"/>{% endif %}</svg>
+            {% if !loop.first %}<p class="text-sm text-muted tabular-nums">{{ step.overall }} of starters · {{ step.previous }} from previous step</p>{% endif %}
+          </li>
+          {% endfor %}
+        </ol>
+      </section>
+      {% else if names.is_empty() %}
+      <p class="text-muted">No named events match these filters. Try a longer period or another app.</p>
+      {% endif %}
+    </div>
+    {% endif %}
+{% endblock %}

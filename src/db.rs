@@ -1032,6 +1032,44 @@ impl Snapshot<'_> {
             .query_row(counted!(range), |row| row.get(0))
     }
 
+    /// Suggestions only. A funnel can also use names outside this list.
+    pub fn event_names(&self, range: &Range, limit: i64) -> rusqlite::Result<Vec<String>> {
+        self.transaction
+            .prepare_cached(&format!(
+                "SELECT DISTINCT name FROM events WHERE {IS_COUNTED} AND name <> '' ORDER BY name LIMIT ?8"
+            ))?
+            .query_map(counted!(range, limit), |row| row.get(0))?
+            .collect()
+    }
+
+    /// The earliest matching event for each step leaves the most time for the remaining steps.
+    /// Break ties within a millisecond by insertion order. One event advances at most one step.
+    pub fn funnel(&self, range: &Range, steps: &[String]) -> rusqlite::Result<Vec<i64>> {
+        let mut counts = vec![0; steps.len()];
+        if steps.len() < 2 {
+            return Ok(Vec::new());
+        }
+        let mut query = self.transaction.prepare_cached(&format!(
+            "SELECT app_id, user, name FROM events WHERE {IS_COUNTED}
+             AND name IN (SELECT value FROM json_each(?8)) ORDER BY app_id, received_at, id"
+        ))?;
+        let mut rows = query.query(counted!(range, serde_json::json!(steps).to_string()))?;
+        let numbers = Numbers::default();
+        let mut progress = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let user = numbers
+                .0
+                .hash_one((numbers.of(row.get_ref(0)?), numbers.of(row.get_ref(1)?)));
+            let name = row.get_ref(2)?.as_str()?;
+            let next = progress.get(&user).copied().unwrap_or(0);
+            if steps.get(next).is_some_and(|step| step == name) {
+                counts[next] += 1;
+                progress.insert(user, next + 1);
+            }
+        }
+        Ok(counts)
+    }
+
     /// The most frequent first.
     pub fn events(&self, range: &Range) -> rusqlite::Result<Vec<EventCounts>> {
         let mut query = self

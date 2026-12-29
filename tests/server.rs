@@ -1071,6 +1071,85 @@ fn errors(html: &str) -> Vec<Vec<String>> {
         .collect()
 }
 
+fn funnel_counts(html: &str) -> Vec<&str> {
+    html.split("data-users>")
+        .skip(1)
+        .map(|s| s.split_whitespace().next().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn funnel_counts_ordered_steps_once_per_user_and_app() {
+    let server = server();
+    let action = |user: &str, name: &str, minutes: i64| {
+        let mut event = sent_by(user, ["1", "iOS", "Phone"], Duration::minutes(minutes));
+        event["type"] = json!(name);
+        event
+    };
+    let mut other = action("cam", "Play", 1);
+    other["appID"] = json!("OTHER");
+    let mut purchase = action("ann", "Buy", 1);
+    purchase["sessionID"] = json!("later");
+    purchase["TelemetryDeck.AppInfo.version"] = json!("2");
+    let mut test = action("ben", "Play", 1);
+    test["isTestMode"] = json!(true);
+    let batch = json!([
+        purchase,
+        action("ann", "Start", 9),
+        action("ann", "Start", 8),
+        action("ann", "Other", 7),
+        action("ann", "Play", 5),
+        action("ann", "Play", 4),
+        action("ben", "Play", 9),
+        action("ben", "Start", 8),
+        test,
+        action("cam", "Start", 7),
+        other,
+        action("dan", "Start", 8),
+        action("dan", "Play", 7),
+        action("eve", "Start", 8 * 24 * 60),
+        action("eve", "Play", 3)
+    ]);
+    assert_eq!(ingest(&server, "/v3/com.example/", &batch).await.0, StatusCode::OK);
+    let url = "/funnels?days=7&step=Start&step=Play&step=Buy";
+    let page = open(&server, url).await;
+    assert_eq!(funnel_counts(&page), ["4", "2", "1"]);
+    assert!(page.contains("25.0% of starters · 50.0% from previous step"));
+    assert!(page.contains("days=30&#38;step=Start&#38;step=Play&#38;step=Buy"));
+    let filtered = open(&server, &format!("{url}&version=1")).await;
+    assert_eq!(funnel_counts(&filtered), ["4", "2", "0"]);
+    assert!(filtered.contains("name=\"version\" value=\"1\""));
+    assert_eq!(
+        funnel_counts(&open(&server, &format!("{url}&app=OTHER")).await),
+        ["0", "0", "0"]
+    );
+    assert_eq!(
+        funnel_counts(&open(&server, "/funnels?step=Start&step=Play").await),
+        ["5", "3"]
+    );
+}
+
+#[tokio::test]
+async fn funnel_uses_insertion_order_for_ties_and_requires_distinct_occurrences() {
+    let server = server();
+    let a = played("ann", "S", Duration::minutes(1));
+    let mut b = a.clone();
+    b["type"] = json!("Buy");
+    let batch = json!([a, b, a]);
+    assert_eq!(ingest(&server, "/v3/com.example/", &batch).await.0, StatusCode::OK);
+    let page = open(
+        &server,
+        "/funnels?step=Level.done&step=Buy&step=Level.done&step=Level.done&step=Buy",
+    )
+    .await;
+    assert_eq!(funnel_counts(&page), ["1", "1", "1", "0", "0"]);
+    assert!(page.contains("0.0% of starters · – from previous step"));
+    let form = open(&server, "/funnels").await;
+    assert!(form.contains("<option value=\"Buy\">"));
+    assert!(funnel_counts(&form).is_empty());
+    assert!(open(&server, "/events").await.contains("/funnels?"));
+}
+
 #[tokio::test]
 async fn errors_are_grouped_by_id() {
     let server = server();
