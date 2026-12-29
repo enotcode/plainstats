@@ -317,12 +317,30 @@ impl Database {
 
     /// Stores all events or none. Events that are already stored are skipped.
     pub fn insert(&mut self, events: &[Event]) -> rusqlite::Result<()> {
+        self.insert_batch(events, false).map(|_| ())
+    }
+
+    /// Validates apps while holding the same write transaction used to store the batch.
+    pub fn insert_checked(&mut self, events: &[Event]) -> rusqlite::Result<Option<String>> {
+        self.insert_batch(events, true)
+    }
+
+    fn insert_batch(&mut self, events: &[Event], check_apps: bool) -> rusqlite::Result<Option<String>> {
         let stored_at = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map_or(0, |time| time.as_millis() as i64);
         let transaction = self
             .connection
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if check_apps {
+            let ids: HashSet<&str> = events.iter().map(|event| event.app_id.as_str()).collect();
+            let mut find = transaction.prepare_cached("SELECT EXISTS (SELECT 1 FROM apps WHERE id = ?1)")?;
+            for id in ids {
+                if !find.query_row([id], |row| row.get::<_, bool>(0))? {
+                    return Ok(Some(id.to_owned()));
+                }
+            }
+        }
         {
             // Not remembered: another process may have restored a backup, which has its own salt.
             let salt: String = transaction
@@ -349,7 +367,8 @@ impl Database {
                 ])?;
             }
         }
-        transaction.commit()
+        transaction.commit()?;
+        Ok(None)
     }
 
     pub fn save_setting(&mut self, key: &str, value: &str) -> rusqlite::Result<()> {
@@ -485,20 +504,6 @@ impl Database {
             .connection
             .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()));
         Ok(())
-    }
-
-    /// An app of the events that is not registered.
-    pub fn unknown_app(&self, events: &[Event]) -> rusqlite::Result<Option<String>> {
-        let ids: HashSet<&str> = events.iter().map(|event| event.app_id.as_str()).collect();
-        let mut find = self
-            .connection
-            .prepare_cached("SELECT EXISTS (SELECT 1 FROM apps WHERE id = ?1)")?;
-        for id in ids {
-            if !find.query_row([id], |row| row.get::<_, bool>(0))? {
-                return Ok(Some(id.to_owned()));
-            }
-        }
-        Ok(None)
     }
 }
 

@@ -68,11 +68,7 @@ pub async fn events(State(app): State<App>, Path(namespace): Path<String>, reque
     let result = app
         .write(move |database| {
             let _permits = (place, turn);
-            if let Some(id) = database.unknown_app(&events)? {
-                return Ok(Some(id));
-            }
-            database.insert(&events)?;
-            Ok(None)
+            database.insert_checked(&events)
         })
         .await;
     match result {

@@ -1947,6 +1947,19 @@ fn backup_preserves_an_existing_unfinished_file() {
     }
 }
 
+#[test]
+fn ingestion_rechecks_apps_after_a_restore() {
+    let path = new_database();
+    let copy = new_database();
+    let mut database = Database::open(&path).unwrap();
+    db::back_up(&path, &copy).unwrap();
+    database.add_app("ABC", &AppDetails::default()).unwrap();
+    let batch = plainstats::event::parse_batch(json!([event("A")]).to_string().as_bytes()).unwrap();
+    backups::restore_file(&path, &copy).unwrap();
+    assert_eq!(database.insert_checked(&batch).unwrap(), Some("ABC".into()));
+    assert_eq!(db::read(&path, |database| database.count_events("ABC")).unwrap(), 0);
+}
+
 /// The path of a database in a directory of its own, because the backups are next to it.
 fn new_place() -> String {
     let directory = format!("{}.directory", new_database());
