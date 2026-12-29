@@ -219,6 +219,25 @@ fn list(directory: &FilePath) -> io::Result<Vec<(Backup, u64)>> {
     Ok(backups)
 }
 
+/// Sort the page by completion time for local copies. Uploaded copies keep their original date.
+fn sort_for_display(directory: &FilePath, backups: &mut [(Backup, u64)], now: i64) {
+    backups.sort_by_cached_key(|(backup, _)| {
+        let named = i128::from(backup.time) * 1_000_000;
+        let modified = (backup.kind != Kind::Uploaded)
+            .then(|| {
+                fs::metadata(directory.join(backup.name()))
+                    .ok()?
+                    .modified()
+                    .ok()?
+                    .duration_since(UNIX_EPOCH)
+                    .ok()
+            })
+            .flatten()
+            .filter(|time| time.as_millis() <= now.saturating_add(2000).max(0) as u128);
+        std::cmp::Reverse(modified.map_or(named, |time| time.as_nanos() as i128))
+    });
+}
+
 /// Deletes what is left behind if the server was stopped during a backup. Must not run during one.
 fn remove_unfinished(directory: &FilePath) -> io::Result<()> {
     let files = match fs::read_dir(directory) {
@@ -741,11 +760,17 @@ async fn list_part(app: &App, settings: Settings) -> Result<ListPart, String> {
         let progress = progress(app);
         (progress.running, progress.failure.clone(), progress.notice.clone())
     };
-    let backups = listed(app).await?;
+    let mut backups = listed(app).await?;
     let retry_in = failure
         .as_ref()
         .map_or(Duration::ZERO, |(_, time)| RETRY_AFTER.saturating_sub(time.elapsed()));
     let next = next(settings, &backups, retry_in, now());
+    let directory = directory(&app.config.database);
+    let backups = blocking_result(move || {
+        sort_for_display(&directory, &mut backups, now());
+        Ok::<_, String>(backups)
+    })
+    .await?;
     let empty = app.read(|database| database.empty_bytes()).await?;
     let path = app.config.database.clone();
     let database_size = blocking_result(move || Ok::<_, String>(size(&path))).await?;
@@ -1341,6 +1366,27 @@ mod tests {
         assert_eq!(left(&place), [older, newest.clone()]);
         remove_old(&directory, 1, DAY + 10_000).unwrap();
         assert_eq!(left(&place), [newest]);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn backup_list_orders_reused_names_by_completion_time() {
+        let (place, _) = new_place("display-order");
+        let directory = place.join("backups");
+        let newest = backup(DAY, true);
+        let older = backup(DAY + 1000, true);
+        for (copy, offset) in [(&older, 900), (&newest, 1100)] {
+            fs::File::create(directory.join(copy.name()))
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_millis(DAY as u64 + offset))
+                .unwrap();
+        }
+        let mut copies = list(&directory).unwrap();
+        sort_for_display(&directory, &mut copies, DAY + 1200);
+        assert_eq!(
+            copies.into_iter().map(|(copy, _)| copy).collect::<Vec<_>>(),
+            [newest, older]
+        );
         fs::remove_dir_all(place).unwrap();
     }
 
