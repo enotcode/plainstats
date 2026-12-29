@@ -621,6 +621,9 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
         Ok(())
     };
     check_target()?;
+    clean_backup_temporary(&directory)?;
+    let lock = backup_temporary_lock(&directory)?;
+    lock.lock_shared()?;
     // A private directory prevents concurrent backups from sharing a temporary file.
     let temporary = loop {
         let name = format!(".plainstats-backup-{}", hex::encode(getrandom::u64()?.to_le_bytes()));
@@ -643,6 +646,48 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
     let _ = fs::remove_file(&unfinished);
     let _ = fs::remove_dir(&temporary);
     result
+}
+
+fn backup_temporary_lock(directory: &Path) -> std::io::Result<fs::File> {
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(directory.join(".plainstats-backup.lock"))
+}
+
+/// Remove abandoned copies only when no backup in this directory is running.
+pub fn clean_backup_temporary(directory: &Path) -> std::io::Result<()> {
+    let lock = backup_temporary_lock(directory)?;
+    if lock.try_lock().is_err() {
+        return Ok(());
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(random) = name.to_str().and_then(|name| name.strip_prefix(".plainstats-backup-")) else {
+            continue;
+        };
+        if random.len() != 16 || !random.bytes().all(|byte| byte.is_ascii_hexdigit()) || !entry.file_type()?.is_dir() {
+            continue;
+        }
+        let path = entry.path();
+        // Do not remove unrecognized files, directories, or symlinks.
+        let files = fs::read_dir(&path)?.collect::<Result<Vec<_>, _>>()?;
+        if files.iter().all(|file| {
+            file.file_type().is_ok_and(|kind| kind.is_file())
+                && matches!(
+                    file.file_name().to_str(),
+                    Some("copy.db" | "copy.db-journal" | "copy.db-wal" | "copy.db-shm")
+                )
+        }) {
+            for file in files {
+                fs::remove_file(file.path())?;
+            }
+            fs::remove_dir(path)?;
+        }
+    }
+    Ok(())
 }
 
 fn copy(path: &str, target: &str) -> Result<(), Box<dyn Error>> {

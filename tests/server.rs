@@ -1979,6 +1979,32 @@ fn backup_preserves_an_existing_unfinished_file() {
 }
 
 #[test]
+fn abandoned_backup_directories_are_cleaned_without_touching_other_files() {
+    let database = new_place();
+    let parent = std::path::Path::new(&database).parent().unwrap();
+    let abandoned = parent.join(".plainstats-backup-0123456789abcdef");
+    let unknown = parent.join(".plainstats-backup-fedcba9876543210");
+    std::fs::create_dir(&abandoned).unwrap();
+    std::fs::write(abandoned.join("copy.db"), "partial").unwrap();
+    std::fs::write(abandoned.join("copy.db-journal"), "journal").unwrap();
+    std::fs::create_dir(&unknown).unwrap();
+    std::fs::write(unknown.join("other"), "keep").unwrap();
+    let lock = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(parent.join(".plainstats-backup.lock"))
+        .unwrap();
+    lock.lock_shared().unwrap();
+    db::clean_backup_temporary(parent).unwrap();
+    assert!(abandoned.exists(), "an active backup must be left alone");
+    drop(lock);
+    db::clean_backup_temporary(parent).unwrap();
+    assert!(!abandoned.exists());
+    assert!(unknown.join("other").exists());
+}
+
+#[test]
 fn backup_refuses_to_replace_a_database_with_companion_files() {
     let source = new_database();
     let target = new_database();

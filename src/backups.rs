@@ -691,6 +691,7 @@ pub async fn clean_up(app: &App) {
         lock.lock().map_err(|error| error.to_string())?;
         remove_unfinished(&place)
             .and_then(|()| remove_temporary(&place))
+            .and_then(|()| db::clean_backup_temporary(&place))
             .map_err(|error| error.to_string())
     })
     .await
@@ -1530,7 +1531,10 @@ mod tests {
         let left = left(&place);
         let files = fs::read_dir(place.join("backups"))
             .unwrap()
-            .filter(|file| file.as_ref().unwrap().file_name() != ".temporary.lock")
+            .filter(|file| {
+                ![".temporary.lock", ".plainstats-backup.lock"]
+                    .contains(&file.as_ref().unwrap().file_name().to_string_lossy().as_ref())
+            })
             .count();
         fs::remove_dir_all(&place).unwrap();
         assert_eq!(
