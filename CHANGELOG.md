@@ -9,6 +9,10 @@ What is new for those who use Plainstats, the newest version first. The format f
 - **Events → Funnels** shows how many users reached each step in a sequence of events and how many converted from the first and previous steps.
 - **Events → Errors:** the errors that apps report with the event `TelemetryDeck.Error.occurred`, by their ID: how often each occurred, for how many users and in which app versions, with the latest message.
 
+### Fixed
+
+- Cleanup keeps the newest backup when it reuses a filename and finishes in a later second.
+
 ## [0.4.1]
 
 ### Fixed

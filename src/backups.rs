@@ -276,18 +276,11 @@ fn remove_old(directory: &FilePath, keep: usize, now: i64) -> io::Result<()> {
                 .and_then(|metadata| metadata.modified())
                 .ok()
                 .and_then(|time| time.duration_since(UNIX_EPOCH).ok());
-            // Allow for filesystems that round modification times up to the nearest second.
-            let not_future = modified.is_some_and(|time| time.as_millis() <= now.saturating_add(2000).max(0) as u128);
-            let future = backup.time > now && !not_future;
-            let named = i128::from(backup.time) * 1_000_000;
-            let order = modified.map_or(named, |time| {
-                let modified = time.as_nanos() as i128;
-                if modified < named + 1_000_000_000 {
-                    modified
-                } else {
-                    named
-                }
-            });
+            // A copy may finish several seconds after its name was chosen. Use completion
+            // time even then. Allow for filesystems that round timestamps up to a second.
+            let modified = modified.filter(|time| time.as_millis() <= now.saturating_add(2000).max(0) as u128);
+            let future = backup.time > now && modified.is_none();
+            let order = modified.map_or(i128::from(backup.time) * 1_000_000, |time| time.as_nanos() as i128);
             (backup, (future, std::cmp::Reverse(order)))
         })
         .collect();
@@ -1327,6 +1320,27 @@ mod tests {
         contents.sort();
         assert_eq!(contents, (0..8).map(|i| i.to_string()).collect::<Vec<_>>());
         drop(files);
+        fs::remove_dir_all(place).unwrap();
+    }
+
+    #[test]
+    fn a_reused_backup_name_can_finish_in_the_next_second() {
+        let (place, _) = new_place("second-boundary");
+        let directory = place.join("backups");
+        // Two earlier copies have shifted names. The original name is free again.
+        let newest = backup(DAY, true);
+        let oldest = backup(DAY + 1000, true);
+        let older = backup(DAY + 2000, true);
+        for (copy, offset) in [(&oldest, 800), (&older, 900), (&newest, 1100)] {
+            fs::File::create(directory.join(copy.name()))
+                .unwrap()
+                .set_modified(UNIX_EPOCH + Duration::from_millis(DAY as u64 + offset))
+                .unwrap();
+        }
+        remove_old(&directory, 2, DAY + 1200).unwrap();
+        assert_eq!(left(&place), [older, newest.clone()]);
+        remove_old(&directory, 1, DAY + 10_000).unwrap();
+        assert_eq!(left(&place), [newest]);
         fs::remove_dir_all(place).unwrap();
     }
 
