@@ -62,6 +62,28 @@ fn event(name: &str) -> Value {
     })
 }
 
+#[tokio::test]
+async fn invalid_test_mode_rejects_the_entire_batch() {
+    let server = server();
+    for invalid in [json!("True"), json!("1"), json!(1), json!({})] {
+        let mut bad = event("Invalid");
+        bad["isTestMode"] = invalid;
+        let (status, body) = ingest(&server, "/v3/com.example/", &json!([event("Valid"), bad])).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert!(body.contains("isTestMode"));
+    }
+    let page = open(&server, "/events?app=ABC&mode=test").await;
+    assert!(!page.contains("Valid"));
+    for valid in [json!(true), json!(false), json!("true"), json!("false"), Value::Null] {
+        let mut signal = event("Valid");
+        signal["isTestMode"] = valid;
+        assert_eq!(
+            ingest(&server, "/v3/com.example/", &json!([signal])).await.0,
+            StatusCode::OK
+        );
+    }
+}
+
 async fn send(server: &Router, request: Request<Body>) -> (StatusCode, String) {
     let response = server.clone().oneshot(request).await.unwrap();
     let status = response.status();
