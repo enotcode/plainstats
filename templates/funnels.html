@@ -40,7 +40,9 @@
         {% endfor %}
         <button class="button mt-3" type="submit">Show funnel</button>
       </form>
-      {% if !steps.is_empty() %}
+      {% if invalid %}
+      <p class="text-danger" role="alert">Check your steps. Use up to {{ MAX_STEPS }} event names with at most {{ MAX_NAME_BYTES }} characters each. Only letters A–Z and a–z, digits, dots, underscores and hyphens are allowed.</p>
+      {% else if !steps.is_empty() %}
       <section class="min-w-0">
         <h2 class="text-xl font-semibold tracking-tight">Conversion</h2>
         <ol>
@@ -50,7 +52,7 @@
               <h3 class="font-semibold wrap-anywhere">{{ loop.index }}. {{ step.name }}</h3>
               <span class="shrink-0 tabular-nums" data-users>{{ step.users }} {% if step.users == "1" %}user{% else %}users{% endif %}</span>
             </div>
-            <svg class="my-2 block h-3 w-full rounded bg-line" aria-hidden="true">{% if step.overall != "–" %}<rect class="fill-accent" width="{{ step.overall }}" height="12" rx="3"/>{% endif %}</svg>
+            <svg class="my-2 block h-3 w-full rounded bg-line" aria-hidden="true"><rect class="fill-accent" width="{{ step.width }}%" height="12" rx="3"/></svg>
             {% if !loop.first %}<p class="text-sm text-muted tabular-nums">{{ step.overall }} of starters · {{ step.previous }} from previous step</p>{% endif %}
           </li>
           {% endfor %}

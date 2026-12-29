@@ -1130,6 +1130,20 @@ async fn funnel_counts_ordered_steps_once_per_user_and_app() {
 }
 
 #[tokio::test]
+async fn funnel_trims_pasted_names_and_rejects_invalid_sequences() {
+    let server = server();
+    let event = played("ann", "S", Duration::minutes(1));
+    ingest(&server, "/v3/com.example/", &json!([event, event])).await;
+    let page = open(&server, "/funnels?step=+Level.done+&step=Level.done").await;
+    assert_eq!(funnel_counts(&page), ["1", "1"]);
+    for query in ["step=Start&step=Bad+name", "step=A&step=B&step=C&step=D&step=E&step=F"] {
+        let page = open(&server, &format!("/funnels?{query}")).await;
+        assert!(page.contains("Check your steps"));
+        assert!(funnel_counts(&page).is_empty());
+    }
+}
+
+#[tokio::test]
 async fn funnel_uses_insertion_order_for_ties_and_requires_distinct_occurrences() {
     let server = server();
     let a = played("ann", "S", Duration::minutes(1));

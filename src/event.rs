@@ -12,7 +12,7 @@ use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 const MAX_EVENT_BYTES: usize = 1_000_000;
 /// Of events and parameters. Pages show many of them at once.
-const MAX_NAME_BYTES: usize = 1000;
+pub(crate) const MAX_NAME_BYTES: usize = 1000;
 
 #[derive(Debug)]
 pub struct Event {
