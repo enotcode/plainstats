@@ -584,7 +584,7 @@ fn lacks_indexes(connection: &Connection) -> rusqlite::Result<bool> {
     connection.query_row("SELECT EXISTS (SELECT 1 FROM events)", [], |row| row.get(0))
 }
 
-/// Saves a copy and checks it, while the server can keep writing. An earlier copy at the target is replaced once the new one is complete.
+/// Saves a checked copy without replacing an existing file.
 pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
     let place = Path::new(target);
     let directory = place.parent().filter(|parent| !parent.as_os_str().is_empty());
@@ -640,7 +640,17 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
         .and_then(|path_to_copy| copy(path, path_to_copy).and_then(|()| Ok(check(path_to_copy)?)))
         .and_then(|_| {
             check_target()?;
-            Ok(fs::rename(&unfinished, target)?)
+            fs::hard_link(&unfinished, target).map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    std::io::Error::new(
+                        error.kind(),
+                        "the backup target already exists; choose another filename",
+                    )
+                } else {
+                    error
+                }
+            })?;
+            Ok(())
         });
     let _ = fs::remove_file(&unfinished);
     let _ = fs::remove_dir(&temporary);

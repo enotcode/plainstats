@@ -22,6 +22,7 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ### Changed
 
+- The command-line backup requires a new filename and leaves existing files untouched, including when another process creates the target at the same time.
 - Databases in the same directory now have separate backup directories. Each directory is named after its database with `.backups` appended. Older copies remain in `backups` and can be imported.
 - An explicitly invalid `isTestMode` value rejects the whole event batch with HTTP 422, rather than counting it as production. Boolean values and the strings `true` and `false` are accepted.
 

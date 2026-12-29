@@ -170,6 +170,8 @@ docker compose exec -T plainstats /plainstats restore - < backup.db
 
 Without Docker, use `plainstats backup backup.db`, `plainstats check backup.db` and `plainstats restore backup.db`.
 
+The backup command requires a new filename. If a file already exists at that path, choose another name.
+
 If the current database is damaged, it cannot be saved, so nothing is restored. Then stop the server, move `plainstats.db`, `plainstats.db-wal` and `plainstats.db-shm` to a different directory, start it again and restore the backup.
 
 #### Keep backups outside of the server

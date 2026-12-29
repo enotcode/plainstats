@@ -1951,18 +1951,18 @@ fn backup_has_everything_that_is_stored() {
     db::back_up(&path, &copy).unwrap();
     database.insert(&batch("B")).unwrap();
     assert_eq!((stored(&path), stored(&copy)), (2, 1));
-    db::back_up(&path, &copy).unwrap();
-    assert_eq!(stored(&copy), 2, "an earlier copy is replaced");
+    assert!(db::back_up(&path, &copy).is_err());
+    assert_eq!(stored(&copy), 1, "an earlier copy is kept");
 
-    for _ in 0..2 {
-        db::back_up(&path, &format!("{path}.bak")).unwrap();
-    }
+    let newer = new_database();
+    db::back_up(&path, &newer).unwrap();
+    assert!(db::back_up(&path, &newer).is_err());
 
     assert!(db::back_up(&path, &path).is_err());
     assert!(db::back_up(&path, &format!("{path}-wal")).is_err());
     assert!(db::back_up(&path, "/does/not/exist.db").is_err());
     assert!(db::back_up("missing.db", &copy).is_err());
-    assert_eq!((stored(&path), stored(&copy)), (2, 2), "nothing is lost by a mistake");
+    assert_eq!((stored(&path), stored(&copy)), (2, 1), "nothing is lost by a mistake");
 }
 
 #[test]
@@ -1976,6 +1976,25 @@ fn backup_preserves_an_existing_unfinished_file() {
     for path in [&source, &target] {
         assert_eq!(db::read(path, |database| database.count_events("ABC")).unwrap(), 1);
     }
+}
+
+#[test]
+fn concurrent_backups_do_not_replace_each_other() {
+    let source = new_database();
+    let target = new_database();
+    let _db = Database::open(&source).unwrap();
+    let barrier = std::sync::Barrier::new(2);
+    let results = std::thread::scope(|scope| {
+        let run = || {
+            barrier.wait();
+            db::back_up(&source, &target).is_ok()
+        };
+        let first = scope.spawn(run);
+        let second = scope.spawn(run);
+        [first.join().unwrap(), second.join().unwrap()]
+    });
+    assert_eq!(results.iter().filter(|result| **result).count(), 1);
+    db::check(&target).unwrap();
 }
 
 #[test]
@@ -2044,7 +2063,10 @@ fn backup_refuses_to_replace_a_database_with_companion_files() {
         assert_eq!(std::fs::read(&companion).unwrap(), b"keep");
         std::fs::remove_file(companion).unwrap();
     }
-    db::back_up(&source, &target).unwrap();
+    assert!(
+        db::back_up(&source, &target).is_err(),
+        "the existing database stays in place"
+    );
 }
 
 #[test]
