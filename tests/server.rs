@@ -1979,6 +1979,35 @@ fn backup_preserves_an_existing_unfinished_file() {
 }
 
 #[test]
+fn backup_refuses_to_replace_a_database_with_companion_files() {
+    let source = new_database();
+    let target = new_database();
+    let _source = Database::open(&source).unwrap();
+    let target_db = Database::open(&target).unwrap();
+    for suffix in ["-wal", "-shm"] {
+        assert!(std::path::Path::new(&format!("{target}{suffix}")).exists());
+    }
+    let before = std::fs::read(&target).unwrap();
+    assert!(
+        db::back_up(&source, &target)
+            .unwrap_err()
+            .to_string()
+            .contains("companion")
+    );
+    assert_eq!(std::fs::read(&target).unwrap(), before);
+    assert!(std::path::Path::new(&format!("{target}-wal")).exists());
+    drop(target_db);
+    for suffix in ["-wal", "-shm", "-journal"] {
+        let companion = format!("{target}{suffix}");
+        std::fs::write(&companion, "keep").unwrap();
+        assert!(db::back_up(&source, &target).is_err());
+        assert_eq!(std::fs::read(&companion).unwrap(), b"keep");
+        std::fs::remove_file(companion).unwrap();
+    }
+    db::back_up(&source, &target).unwrap();
+}
+
+#[test]
 fn ingestion_rechecks_apps_after_a_restore() {
     let path = new_database();
     let copy = new_database();

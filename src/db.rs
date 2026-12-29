@@ -600,6 +600,27 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
             return Err("the copy would replace the database itself".into());
         }
     }
+    // SQLite may apply an existing journal to the new file after replacement.
+    // Leave the target and its companion files untouched.
+    let check_target = || -> Result<(), Box<dyn Error>> {
+        for suffix in ["-wal", "-shm", "-journal"] {
+            let mut companion = place.as_os_str().to_os_string();
+            companion.push(suffix);
+            match fs::symlink_metadata(&companion) {
+                Ok(_) => {
+                    return Err(format!(
+                        "the backup target has a SQLite companion file: {}",
+                        Path::new(&companion).display()
+                    )
+                    .into());
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(())
+    };
+    check_target()?;
     // A private directory prevents concurrent backups from sharing a temporary file.
     let temporary = loop {
         let name = format!(".plainstats-backup-{}", hex::encode(getrandom::u64()?.to_le_bytes()));
@@ -615,7 +636,10 @@ pub fn back_up(path: &str, target: &str) -> Result<(), Box<dyn Error>> {
     let result = temporary_path
         .map_err(|error| -> Box<dyn Error> { error.into() })
         .and_then(|path_to_copy| copy(path, path_to_copy).and_then(|()| Ok(check(path_to_copy)?)))
-        .and_then(|_| Ok(fs::rename(&unfinished, target)?));
+        .and_then(|_| {
+            check_target()?;
+            Ok(fs::rename(&unfinished, target)?)
+        });
     let _ = fs::remove_file(&unfinished);
     let _ = fs::remove_dir(&temporary);
     result
