@@ -1,4 +1,5 @@
 use std::{
+    cmp::Reverse,
     collections::{BTreeMap, HashMap, HashSet, hash_map::Entry},
     error::Error,
     fs,
@@ -21,6 +22,8 @@ use crate::{event::Event, icons::StoreApp};
 
 /// Sent by SDKs when they run on a device for the first time.
 const NEW_INSTALL: &str = "TelemetryDeck.Acquisition.newInstallDetected";
+/// Sent by SDKs when an app reports an error.
+pub const ERROR: &str = "TelemetryDeck.Error.occurred";
 
 /// In milliseconds.
 pub const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -46,6 +49,9 @@ const VERSION: &str = parameter!("TelemetryDeck.AppInfo.version");
 const PLATFORM: &str = parameter!("TelemetryDeck.Device.platform");
 const SYSTEM: &str = parameter!("TelemetryDeck.Device.systemMajorVersion");
 const MODEL: &str = parameter!("TelemetryDeck.Device.modelName");
+const ERROR_ID: &str = parameter!("TelemetryDeck.Error.id");
+const ERROR_CATEGORY: &str = parameter!("TelemetryDeck.Error.category");
+const ERROR_MESSAGE: &str = parameter!("TelemetryDeck.Error.message");
 
 const SCHEMA: &str = "
     CREATE TABLE IF NOT EXISTS settings (
@@ -219,6 +225,19 @@ pub struct ValueCounts {
     pub value: Option<String>,
     pub count: i64,
     pub users: i64,
+}
+
+/// The errors with the same ID.
+pub struct ErrorCounts {
+    /// `None` if they have no ID.
+    pub id: Option<String>,
+    /// Of the latest one, or of the latest with a message if there is one.
+    pub category: Option<String>,
+    pub message: Option<String>,
+    pub count: i64,
+    pub users: i64,
+    /// Of the app, each with the number of its users, the most common first.
+    pub versions: Vec<(String, i64)>,
 }
 
 /// The values that most users have, each with the number of its users.
@@ -1131,6 +1150,75 @@ impl Snapshot<'_> {
             });
         }
         Ok(breakdown)
+    }
+
+    /// The most frequent errors first, at most `limit`, and how many others there are.
+    pub fn errors(&self, range: &Range, limit: usize) -> rusqlite::Result<(Vec<ErrorCounts>, usize)> {
+        #[derive(Default)]
+        struct Group {
+            tally: Tally,
+            versions: HashMap<u64, HashSet<u64>>,
+            /// Whether it has a message, when it was sent, and its row.
+            latest: (bool, i64, i64),
+        }
+
+        let mut query = self.transaction.prepare_cached(&format!(
+            "SELECT nullif({ERROR_ID}, ''), user, nullif({VERSION}, ''), ifnull({ERROR_MESSAGE}, '') != '',
+                received_at, id
+             FROM events WHERE {IS_COUNTED} AND name = ?8"
+        ))?;
+        let mut rows = query.query(counted!(range, ERROR))?;
+        let numbers = Numbers::default();
+        let mut version_names: HashMap<u64, String> = HashMap::new();
+        let mut groups: HashMap<Option<u64>, Group> = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let group = groups.entry(numbers.of(row.get_ref(0)?)).or_default();
+            let user = numbers.of(row.get_ref(1)?);
+            group.tally.events += 1;
+            group.tally.users.extend(user);
+            if let Some(version) = numbers.of(row.get_ref(2)?) {
+                if let Entry::Vacant(entry) = version_names.entry(version) {
+                    entry.insert(row.get(2)?);
+                }
+                group.versions.entry(version).or_default().extend(user);
+            }
+            group.latest = group.latest.max((row.get(3)?, row.get(4)?, row.get(5)?));
+        }
+
+        let mut groups: Vec<_> = groups.into_values().collect();
+        groups.sort_unstable_by_key(|group| {
+            let [count, users] = group.tally.events_and_users();
+            Reverse((count, users, group.latest))
+        });
+        let hidden = groups.len().saturating_sub(limit);
+        // The texts can be long, so only those that are listed are kept.
+        let mut texts = self.transaction.prepare_cached(&format!(
+            "SELECT nullif({ERROR_ID}, ''), nullif({ERROR_CATEGORY}, ''), nullif({ERROR_MESSAGE}, '')
+             FROM events WHERE id = ?1"
+        ))?;
+        let errors = groups
+            .into_iter()
+            .take(limit)
+            .map(|group| {
+                let [count, users] = group.tally.events_and_users();
+                let versions = group
+                    .versions
+                    .into_iter()
+                    .map(|(version, users)| (version_names[&version].clone(), users))
+                    .collect();
+                texts.query_row([group.latest.2], |row| {
+                    Ok(ErrorCounts {
+                        id: row.get(0)?,
+                        category: row.get(1)?,
+                        message: row.get(2)?,
+                        count,
+                        users,
+                        versions: most_common(versions, usize::MAX),
+                    })
+                })
+            })
+            .collect::<rusqlite::Result<_>>()?;
+        Ok((errors, hidden))
     }
 
     /// At most `limit` of each kind.

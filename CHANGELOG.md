@@ -4,6 +4,10 @@ What is new for those who use Plainstats, the newest version first. The format f
 
 ## [Unreleased]
 
+### Added
+
+- **Events → Errors:** the errors that apps report with the event `TelemetryDeck.Error.occurred`, by their ID: how often each occurred, for how many users and in which app versions, with the latest message.
+
 ## [0.4.1]
 
 ### Fixed

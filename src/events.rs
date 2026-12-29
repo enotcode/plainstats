@@ -11,7 +11,7 @@ use serde::Deserialize;
 
 use crate::{
     App,
-    db::{EventCounts, RegisteredApp, Segment},
+    db::{ERROR, EventCounts, RegisteredApp, Segment},
     overview::grouped,
     selection::{PERIODS, Parameters, Selection, change},
     web::{NO_NAME, app_name, app_with_keys, has_events, respond},
@@ -53,6 +53,7 @@ struct EventsPage {
     /// How many different events there are.
     own_count: usize,
     sdk_count: usize,
+    has_errors: bool,
     rows: Vec<RowView>,
     hidden_count: usize,
     has_events: bool,
@@ -95,6 +96,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
     respond(result.map(|(apps, events, previous, other_mode_has_events)| {
         let (sdk, own): (Vec<_>, Vec<_>) = events.into_iter().partition(is_from_sdk);
         let (own_count, sdk_count) = (own.len(), sdk.len());
+        let has_errors = sdk.iter().any(|event| event.name.as_deref() == Some(ERROR));
         let from_sdk = match view.from.as_str() {
             "sdk" => true,
             "app" => false,
@@ -113,6 +115,7 @@ pub async fn page(State(app): State<App>, Query(parameters): Query<Parameters>, 
             from_sdk,
             own_count,
             sdk_count,
+            has_errors,
             hidden_count: events.len().saturating_sub(ROW_LIMIT),
             rows: rows(events, previous),
             other_mode_has_events,

@@ -1045,6 +1045,147 @@ async fn numbers_can_be_listed_in_their_order() {
     assert!(!text.contains("aria-label=\"Order\""));
 }
 
+/// The rows of the errors: ID, category, message, count, users and versions with their users.
+fn errors(html: &str) -> Vec<Vec<String>> {
+    let text = |html: &str, start: &str, end: &str| -> String {
+        let rest = html.split_once(start).and_then(|(_, rest)| rest.split_once('>'));
+        rest.map_or(String::new(), |(_, rest)| rest.split_once(end).unwrap().0.to_owned())
+    };
+    html.split(" data-error>")
+        .skip(1)
+        .map(|row| {
+            let mut cells = vec![
+                text(row, "data-id", "</span>"),
+                text(row, "data-category", "</span>"),
+                text(row, "data-message", "</p>"),
+            ];
+            let numbers = row.split("<td ").skip(1).take(2);
+            cells.extend(numbers.map(|cell| text(cell, "class=", "</td>")));
+            cells.extend(
+                row.split(" data-version>")
+                    .skip(1)
+                    .map(|version| format!("{} {}", text(version, "<a ", "</a>"), text(version, "<span", "</span>"))),
+            );
+            cells
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn errors_are_grouped_by_id() {
+    let server = server();
+    let error = |user: &str, version: &str, id: Value, message: Value, ago: Duration| {
+        let mut event = sent_by(user, [version, "iOS", "iPhone 17"], ago);
+        event["type"] = json!("TelemetryDeck.Error.occurred");
+        event["TelemetryDeck.Error.id"] = id;
+        event["TelemetryDeck.Error.message"] = message;
+        event
+    };
+    let minutes = Duration::minutes;
+    let save = || json!("save-failed");
+    let mut latest = error("ben", "1.1 & more", save(), json!("Disk <full>"), minutes(1));
+    latest["TelemetryDeck.Error.category"] = json!("app-state");
+    let mut test = error("me", "2.0", json!("only-in-test"), Value::Null, minutes(1));
+    test["isTestMode"] = json!("true");
+    let mut in_other_app = error("dora", "7", json!("other-app"), Value::Null, minutes(1));
+    in_other_app["appID"] = json!("OTHER");
+    let batch = json!([
+        // Sent in another order than they happened.
+        latest,
+        error("anna", "1.0", save(), json!("Older"), minutes(9)),
+        error("anna", "1.0", save(), json!("Older"), minutes(8)),
+        error("anna", "1.1 & more", save(), json!(""), Duration::ZERO),
+        error("carl", "", json!("network"), Value::Null, minutes(1)),
+        error("carl", "", json!("network"), Value::Null, minutes(2)),
+        error("carl", "1.0", Value::Null, Value::Null, minutes(1)),
+        error("carl", "1.0", json!("old"), Value::Null, Duration::days(40)),
+        played("eva", "S", Duration::ZERO),
+        test,
+        in_other_app,
+    ]);
+    assert_eq!(ingest(&server, "/v3/com.example/", &batch).await.0, StatusCode::OK);
+
+    let list = open(&server, "/errors/list?app=ABC").await;
+    let expected: [&[&str]; 3] = [
+        &[
+            "save-failed",
+            "App state",
+            "Disk &#60;full&#62;",
+            "4",
+            "2",
+            "1.1 &#38; more 2",
+            "1.0 1",
+        ],
+        &["network", "", "", "2", "1"],
+        &["(no ID)", "", "", "1", "1", "1.0 1"],
+    ];
+    assert_eq!(errors(&list), expected);
+    let link = "/errors?app=ABC&amp;mode=production&amp;days=30&#38;version=1.1+%26+more\"";
+    assert!(list.contains(link), "{list}");
+    let page = open(&server, "/errors?app=ABC").await;
+    assert_eq!(totals(&page)[0], "7");
+    assert_eq!(totals(&page)[2], "3");
+
+    let of_version = open(&server, "/errors/list?app=ABC&version=1.0").await;
+    let ids: Vec<_> = errors(&of_version).into_iter().map(|row| row[0].clone()).collect();
+    assert_eq!(ids, ["save-failed", "(no ID)"]);
+    assert_eq!(errors(&open(&server, "/errors/list").await).len(), 4);
+    let test = open(&server, "/errors/list?mode=test").await;
+    assert_eq!(errors(&test), [["only-in-test", "", "", "1", "1", "2.0 1"]]);
+
+    assert!(
+        open(&server, "/events?app=ABC")
+            .await
+            .contains("href=\"/errors?app=ABC")
+    );
+}
+
+#[tokio::test]
+async fn errors_page_without_errors() {
+    let server = server();
+    assert!(open(&server, "/errors").await.contains("No events yet"));
+    ingest(
+        &server,
+        "/v3/com.example/",
+        &json!([played("anna", "S", Duration::ZERO)]),
+    )
+    .await;
+    let page = open(&server, "/errors").await;
+    assert!(page.contains("No errors in the last 30 days") && !page.contains("/errors/list"));
+    assert!(!open(&server, "/events").await.contains("href=\"/errors"));
+    assert!(
+        open(&server, "/errors?mode=test")
+            .await
+            .contains("No test events in the last 30 days")
+    );
+    let (status, _) = visit(&server, "/errors", "").await;
+    assert_eq!(status, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn less_frequent_errors_are_only_counted() {
+    let server = server();
+    let batch: Vec<_> = (0..107)
+        .map(|number| {
+            let mut event = sent_by(
+                "anna",
+                [&format!("1.{}", number % 5), "iOS", "iPhone 17"],
+                Duration::ZERO,
+            );
+            event["type"] = json!("TelemetryDeck.Error.occurred");
+            // The first one has all versions.
+            event["TelemetryDeck.Error.id"] = json!(if number < 5 { 0 } else { number });
+            event
+        })
+        .collect();
+    ingest(&server, "/v3/com.example/", &json!(batch)).await;
+    let list = open(&server, "/errors/list").await;
+    assert_eq!(errors(&list)[0], ["0", "", "", "5", "1", "1.0 1", "1.1 1", "1.2 1"]);
+    assert!(list.contains("2 more</div>"));
+    assert_eq!(errors(&list).len(), 100);
+    assert!(list.contains("3 less frequent errors are not listed"));
+}
+
 /// The title and the rows of each block below the charts: value, users and share.
 fn highlights(html: &str) -> Vec<(&str, Vec<Vec<&str>>)> {
     html.split(" data-block=\"")

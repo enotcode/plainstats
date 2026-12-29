@@ -1,0 +1,37 @@
+<section id="errors" class="mt-14">
+      <div class="overflow-x-auto">
+        <table class="w-full text-right text-sm tabular-nums">
+          <thead class="text-muted">
+            <tr>
+              <th class="cell w-full text-left font-normal">Error</th>
+              <th class="cell font-normal">Count</th>
+              <th class="cell font-normal">Users</th>
+              <th class="cell text-left font-normal whitespace-nowrap max-sm:hidden">Users by version</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+            <tr class="border-t border-line" data-error>
+              <th class="cell text-left align-top font-normal wrap-anywhere">
+                <span class="{% if row.has_id %}font-semibold{% else %}text-muted{% endif %}" data-id>{{ row.label }}</span>
+                {% if !row.category.is_empty() %}<span class="ml-2 text-xs text-muted" data-category>{{ row.category }}</span>{% endif %}
+                <svg class="mt-1.5 block h-1 w-full" aria-hidden="true"><rect class="{% if row.has_id %}fill-accent{% else %}fill-muted{% endif %}" width="{{ row.share }}%" height="4" rx="2"/></svg>
+                {% if !row.message.is_empty() %}<p class="mt-1.5 line-clamp-3 text-muted" title="{{ row.message }}" data-message>{{ row.message }}</p>{% endif %}
+                {% if !row.versions.is_empty() %}<p class="mt-1.5 text-xs text-muted sm:hidden">Versions: {% for version in row.versions %}{% if !loop.first %}, {% endif %}<a class="link" href="/errors?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ version.query }}">{{ version.label }}</a>{% endfor %}{% if row.hidden_versions > 0 %} and {{ row.hidden_versions }} more{% endif %}</p>{% endif %}
+              </th>
+              <td class="cell align-top">{{ row.count }}</td>
+              <td class="cell align-top">{{ row.users }}</td>
+              <td class="cell text-left align-top max-sm:hidden">
+                {% for version in row.versions %}<div class="flex justify-between gap-4" data-version><a class="link max-w-40 wrap-anywhere" href="/errors?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ version.query }}">{{ version.label }}</a><span>{{ version.users }}</span></div>
+                {% endfor %}
+                {% if row.versions.is_empty() %}<span class="text-muted">–</span>{% endif %}
+                {% if row.hidden_versions > 0 %}<div class="text-muted">{{ row.hidden_versions }} more</div>{% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if hidden_count > 0 %}<p class="mt-6 text-sm text-muted">{{ hidden_count }} less frequent errors are not listed.</p>{% endif %}
+      <p class="mt-8 max-w-prose text-sm text-muted">Errors with the same ID are counted together. The message is the latest one. Someone who had an error in several versions counts for each of them.</p>
+    </section>

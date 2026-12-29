@@ -24,9 +24,10 @@
     {% include "no_events.html" %}
     {% else %}
     <div class="mt-10 flex flex-wrap items-center justify-between gap-x-8 gap-y-4 sm:mt-14">
-      <nav class="flex gap-6" aria-label="Sent by">
+      <nav class="flex flex-wrap gap-x-6 gap-y-2" aria-label="Kinds of events">
         <a class="tab" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}&amp;from=app"{% if !from_sdk %} aria-current="true"{% endif %}>Your events <span class="font-normal text-muted tabular-nums">{{ own_count }}</span></a>
         <a class="tab" href="?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}&amp;from=sdk"{% if from_sdk %} aria-current="true"{% endif %}>Sent by the SDK <span class="font-normal text-muted tabular-nums">{{ sdk_count }}</span></a>
+        {% if has_errors %}<a class="tab" href="/errors?app={{ app|urlencode }}&amp;mode={% if is_test %}test{% else %}production{% endif %}&amp;days={{ days }}{{ segment.query() }}">Errors</a>{% endif %}
       </nav>
       {% if !rows.is_empty() %}
       <input class="field mt-0 sm:w-64" type="search" placeholder="Find an event" aria-label="Find an event" autocomplete="off" spellcheck="false" data-search hidden>

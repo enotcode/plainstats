@@ -7,6 +7,7 @@ pub mod assets;
 pub mod backups;
 pub mod config;
 pub mod db;
+pub mod errors;
 pub mod event;
 pub mod event_page;
 pub mod events;
@@ -203,6 +204,7 @@ pub fn router(app: App) -> Router {
         .route("/", get(overview::page))
         .route("/events", get(events::page))
         .route("/event", get(event_page::page))
+        .route("/errors", get(errors::page))
         .route("/retention", get(retention::page))
         .route("/live", get(web::live))
         // Not for addresses that do not exist.
@@ -215,6 +217,7 @@ pub fn router(app: App) -> Router {
     };
     let dashboard = filtered
         .route("/breakdown", get(event_page::breakdown))
+        .route("/errors/list", get(errors::list))
         .route("/highlights", get(highlights::show))
         .route("/segments", get(segments::show))
         .route("/rows", get(web::rows))

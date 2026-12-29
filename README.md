@@ -4,7 +4,7 @@ Lightweight self-hosted analytics for apps and games. One Rust binary, one SQLit
 
 Plainstats accepts events in the format of the [TelemetryDeck ingest API v3](https://docs.telemetrydeck.com/ingest/v3/), so it works with TelemetryDeck SDKs that use this version and support a custom server, such as [telemetrydeck-godot](https://github.com/enotcode/telemetrydeck-godot).
 
-**Status:** early development. It shows users, sessions and new installs per day, weekly and monthly active users, the most common app versions, platforms and devices, how many new users come back, how often each event was sent and with which parameters, and events live as they arrive. See the [changelog](CHANGELOG.md) for what is new.
+**Status:** early development. It shows users, sessions and new installs per day, weekly and monthly active users, the most common app versions, platforms and devices, how many new users come back, how often each event was sent and with which parameters, which errors apps report, and events live as they arrive. See the [changelog](CHANGELOG.md) for what is new.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/overview-dark.png">
@@ -253,6 +253,7 @@ Agents get the same numbers as the dashboard, with the same periods and filters:
 - Weekly and monthly active users are those who sent an event in the last 7 and 30 days, including today. They do not depend on the selected period, and someone who comes back counts once.
 - New installs are counted from the event `TelemetryDeck.Acquisition.newInstallDetected`. If you add an SDK to an app that is already released, existing users look new once.
 - Retention starts with the same event. Someone came back after 7 days if the app sent an event on exactly that day, not before or after it. Days that are not over yet do not count, and with several apps, each one is counted on its own.
+- **Events → Errors** appears once an app sent the event `TelemetryDeck.Error.occurred`. Your app has to report errors with its SDK, for example with `errorOccurred` in Swift or `error_occurred` in Godot. They are grouped by the ID, so use one that stays the same, and put changing details into the message.
 - Test events are never mixed into the overview: switch the mode to see them.
 - User identifiers are hashed again with a random salt. The salt is in the database: if you lose the file, returning users look new.
 - Plainstats does not store IP addresses. It only keeps them in memory for the [limits](#limits), but your proxy may log them.
